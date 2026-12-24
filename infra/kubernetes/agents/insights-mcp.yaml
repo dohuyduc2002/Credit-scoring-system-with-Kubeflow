@@ -1,0 +1,138 @@
+# Secrets created outside git:
+#   insights-mcp-auth: token (shared secret) and authorization ("Bearer <token>", sent by kagent)
+#   credit-agents-warehouse: WAREHOUSE_USER, WAREHOUSE_PASSWORD (a login granted credit_agents_reader)
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: insights-mcp
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: insights-mcp
+  labels:
+    app.kubernetes.io/name: insights-mcp
+    app.kubernetes.io/part-of: credit-agents
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: insights-mcp
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: insights-mcp
+        app.kubernetes.io/part-of: credit-agents
+    spec:
+      serviceAccountName: insights-mcp
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: server
+          image: credit-agents
+          command: ["python", "-m", "ai_platform.agents.insights_mcp"]
+          ports:
+            - name: http
+              containerPort: 8080
+          envFrom:
+            - configMapRef:
+                name: credit-agents-env
+            - secretRef:
+                name: credit-agents-warehouse
+          env:
+            - name: MCP_AUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: insights-mcp-auth
+                  key: token
+          resources:
+            requests:
+              cpu: 100m
+              memory: 192Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 8
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 20
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: insights-mcp
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: insights-mcp
+  labels:
+    app.kubernetes.io/name: insights-mcp
+spec:
+  selector:
+    app.kubernetes.io/name: insights-mcp
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: insights-mcp
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: insights-mcp
+  minReplicas: 2
+  maxReplicas: 4
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: insights-mcp
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: insights-mcp
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: insights-mcp
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: insights-mcp
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 30s

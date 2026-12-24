@@ -1,0 +1,46 @@
+# Agent Substrate 1.1.0 (chart "substrate"). Connection strings come from the Secrets
+# substrate-postgres-owner and substrate-postgres-readwrite in ate-system.
+preview: [PerTemplateSnapshotLocation, GoldenEgressPolicy]   # both required by kagent
+
+atelet:
+  enabled: false   # installed as its own release, see atelet-values.yaml
+
+# Snapshots go to the platform's S3 store instead of the bundled development store.
+rustfs:
+  enabled: false
+ateApi:
+  snapshotLocation: s3://ate-snapshots/
+  authorization:
+    bootstrapOwners:
+      - spiffe://cluster.local/ns/kagent/sa/kagent-controller
+objectStorePlugin:
+  extraEnv: &objectStoreEnv
+    - name: AWS_REGION
+      value: us-east-1
+    - name: AWS_ENDPOINT_URL
+      value: http://seaweedfs-all-in-one.data-platform.svc.cluster.local:8333
+    - name: AWS_S3_USE_PATH_STYLE
+      value: "true"
+    - name: AWS_ACCESS_KEY_ID
+      valueFrom:
+        secretKeyRef:
+          name: ate-snapshot-s3
+          key: AWS_ACCESS_KEY_ID
+    - name: AWS_SECRET_ACCESS_KEY
+      valueFrom:
+        secretKeyRef:
+          name: ate-snapshot-s3
+          key: AWS_SECRET_ACCESS_KEY
+
+atenetRouter:
+  ingressAllowedSPIFFEIDs:
+    - spiffe://cluster.local/ns/kagent/sa/kagent-controller
+
+# Lets agents in the credit-agents atespace use the MCP token Secrets of that namespace, and nothing else.
+credentialProvider:
+  namespacePolicies:
+    - atespace: credit-agents
+      allowedNamespaces: [credit-agents]
+
+otel:
+  endpoint: http://otel-collector.monitoring.svc.cluster.local:4317

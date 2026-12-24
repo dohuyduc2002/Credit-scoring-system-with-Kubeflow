@@ -1,0 +1,45 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["status", "summary", "score", "reasons", "citations", "data_gaps"],
+  "properties": {
+    "status": { "type": "string", "enum": ["answered", "insufficient_evidence", "refused"] },
+    "summary": { "type": "string" },
+    "score": {
+      "anyOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "sk_id_curr",
+            "probability_default",
+            "decision",
+            "model_name",
+            "model_version",
+            "request_id"
+          ],
+          "properties": {
+            "sk_id_curr": { "type": "integer" },
+            "probability_default": { "type": "number" },
+            "decision": { "type": "string", "enum": ["approve", "decline"] },
+            "model_name": { "type": "string" },
+            "model_version": { "type": "string" },
+            "request_id": { "type": "string" }
+          }
+        }
+      ]
+    },
+    "reasons": { "type": "array", "items": { "type": "string" } },
+    "citations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["chunk_id", "title"],
+        "properties": { "chunk_id": { "type": "string" }, "title": { "type": "string" } }
+      }
+    },
+    "data_gaps": { "type": "array", "items": { "type": "string" } }
+  }
+}

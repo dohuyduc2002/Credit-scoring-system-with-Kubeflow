@@ -1,0 +1,57 @@
+# kagent 1.1.1. Database connection strings come from the Secrets kagent-postgres-owner
+# (ownerConnectionString) and kagent-postgres-readwrite (readWriteConnectionString).
+database:
+  postgres:
+    ownerConnectionStringSecretRef:
+      name: kagent-postgres-owner
+      key: ownerConnectionString
+    readWriteConnectionStringSecretRef:
+      name: kagent-postgres-readwrite
+      key: readWriteConnectionString
+
+# The chart always renders a default ModelConfig: point it at the in-cluster model, without an API key.
+providers:
+  default: openAI
+  openAI:
+    provider: OpenAI
+    model: credit-llm
+    apiKeySecretRef: ""
+    apiKeySecretKey: ""
+    config:
+      apiFormat: chatCompletions
+      baseUrl: http://credit-llm-predictor.credit-serving.svc.cluster.local/openai/v1
+
+config:
+  telemetry:
+    traces:
+      endpoint: http://otel-collector.monitoring.svc.cluster.local:4317
+  runtimeDefaults:
+    telemetry:
+      traces:
+        endpoint: http://otel-collector.monitoring.svc.cluster.local:4317
+      captureContent: false   # prompts and tool results contain applicant data
+
+controller:
+  replicas: 2
+  pdb:
+    enabled: true
+  # mTLS identity towards the Substrate router and trust in its service certificates.
+  substrateClientCertificate:
+    enabled: true
+  metrics:
+    enabled: true
+    serviceMonitor:
+      enabled: true
+
+# Referenced by the Harness in infra/kubernetes/agents.
+substrateWorkerPool:
+  create: true
+  name: kagent-default
+  replicas: 2
+  workerImage: ghcr.io/kagent-dev/substrate/ateworker-gvisor:v1.1.0
+
+# Bundled agents and tools stay off: only the credit agents run.
+kagent-tools:
+  enabled: false
+examples:
+  enabled: false

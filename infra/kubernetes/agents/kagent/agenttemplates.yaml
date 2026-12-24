@@ -1,0 +1,100 @@
+apiVersion: api.kagent.dev/v1alpha3
+kind: AgentTemplate
+metadata:
+  name: risk-analyst
+spec:
+  description: Looks up one applicant's features and model score.
+  modelConfig:
+    name: credit-llm
+  systemPrompt: |
+    {{include "prompts/safety.md"}}
+    {{include "prompts/risk-analyst.md"}}
+  promptTemplate:
+    dataSources:
+      - name: credit-prompts
+        alias: prompts
+  tools:
+    - mcp:
+        server:
+          name: credit-mcp
+        tools: [feature_lookup, credit_scoring]
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: AgentTemplate
+metadata:
+  name: policy-specialist
+spec:
+  description: Finds and cites credit policy passages.
+  modelConfig:
+    name: credit-llm
+  systemPrompt: |
+    {{include "prompts/safety.md"}}
+    {{include "prompts/policy-specialist.md"}}
+  promptTemplate:
+    dataSources:
+      - name: credit-prompts
+        alias: prompts
+  tools:
+    - mcp:
+        server:
+          name: credit-mcp
+        tools: [knowledge_search, chunk_lookup]
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: AgentTemplate
+metadata:
+  name: monitoring-specialist
+spec:
+  description: Reports model drift and published metrics.
+  modelConfig:
+    name: credit-llm
+  systemPrompt: |
+    {{include "prompts/safety.md"}}
+    {{include "prompts/monitoring-specialist.md"}}
+  promptTemplate:
+    dataSources:
+      - name: credit-prompts
+        alias: prompts
+  tools:
+    - mcp:
+        server:
+          name: insights-mcp
+        tools: [drift_detection, metric_lookup]
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: AgentTemplate
+metadata:
+  name: credit-coordinator
+spec:
+  description: Answers credit review questions by delegating to three specialists.
+  modelConfig:
+    name: credit-llm
+  systemPrompt: |
+    {{include "prompts/safety.md"}}
+    {{include "prompts/coordinator.md"}}
+  promptTemplate:
+    dataSources:
+      - name: credit-prompts
+        alias: prompts
+  outputSchemaFrom:
+    name: credit-prompts
+    key: decision-report.schema.json
+  tools:
+    - subAgent:
+        name: risk-analyst
+        description: Features and model score of one applicant. Pass the sk_id_curr.
+        mode: AsTool
+        templateRef:
+          name: risk-analyst
+    - subAgent:
+        name: policy-specialist
+        description: Credit policy passages with chunk ids. Pass a question about policy.
+        mode: AsTool
+        templateRef:
+          name: policy-specialist
+    - subAgent:
+        name: monitoring-specialist
+        description: Model drift and published metrics. Pass the metric or model version asked about.
+        mode: AsTool
+        templateRef:
+          name: monitoring-specialist

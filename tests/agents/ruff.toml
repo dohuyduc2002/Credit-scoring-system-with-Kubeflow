@@ -1,0 +1,2 @@
+extend = "../../ai_platform/agents/pyproject.toml"
+src = ["../..", "."]

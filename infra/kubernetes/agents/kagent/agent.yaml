@@ -1,0 +1,12 @@
+apiVersion: api.kagent.dev/v1alpha3
+kind: Agent
+metadata:
+  name: credit-coordinator
+spec:
+  template:
+    ref:
+      name: credit-coordinator
+  harnessRef:
+    name: credit-agents
+  egressPolicyRefs:
+    - name: credit-agents-telemetry

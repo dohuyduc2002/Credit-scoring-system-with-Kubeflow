@@ -1,0 +1,31 @@
+apiVersion: api.kagent.dev/v1alpha3
+kind: RemoteMCPServer
+metadata:
+  name: credit-mcp
+spec:
+  description: Served features, model scores and credit-policy retrieval.
+  protocol: STREAMABLE_HTTP
+  url: http://credit-mcp.credit-agents.svc.cluster.local:8080/mcp
+  timeout: 30s
+  headersFrom:
+    - name: Authorization
+      valueFrom:
+        type: Secret
+        name: credit-mcp-auth
+        key: authorization
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: RemoteMCPServer
+metadata:
+  name: insights-mcp
+spec:
+  description: Model drift reports and published business metrics.
+  protocol: STREAMABLE_HTTP
+  url: http://insights-mcp.credit-agents.svc.cluster.local:8080/mcp
+  timeout: 30s
+  headersFrom:
+    - name: Authorization
+      valueFrom:
+        type: Secret
+        name: insights-mcp-auth
+        key: authorization

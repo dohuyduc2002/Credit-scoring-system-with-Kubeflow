@@ -1,0 +1,14 @@
+# The KServe-hosted vLLM service. It takes no API key, so no Secret is referenced.
+apiVersion: api.kagent.dev/v1alpha3
+kind: ModelConfig
+metadata:
+  name: credit-llm
+spec:
+  provider: OpenAI
+  model: credit-llm
+  openAI:
+    baseUrl: http://credit-llm-predictor.credit-serving.svc.cluster.local/openai/v1
+    apiFormat: chatCompletions
+    temperature: "0"
+    maxTokens: 1024
+    timeout: 120

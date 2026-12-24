@@ -1,0 +1,10 @@
+# Agent Substrate 1.1.0 (chart "substrate-atelet"), installed before "substrate".
+objectStore:
+  backend: s3
+  endpoint: http://seaweedfs-all-in-one.data-platform.svc.cluster.local:8333
+  region: us-east-1
+  pathStyle: true
+  credentialsSecret: ate-snapshot-s3
+preview: [PerTemplateSnapshotLocation, GoldenEgressPolicy]
+otel:
+  endpoint: http://otel-collector.monitoring.svc.cluster.local:4317

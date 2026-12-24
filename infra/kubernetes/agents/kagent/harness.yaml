@@ -1,0 +1,16 @@
+# The kagent Go ADK runtime with the release's default image, on the chart-managed WorkerPool.
+apiVersion: api.kagent.dev/v1alpha3
+kind: Harness
+metadata:
+  name: credit-agents
+spec:
+  kagent: {}
+  resources:
+    cpu: "1"
+    memory: 1Gi
+  substrate:
+    workerPoolRef:
+      name: kagent-default
+      namespace: kagent
+    snapshotPolicy:
+      location: s3://ate-snapshots/credit-agents/

@@ -1,0 +1,9 @@
+# Model and MCP origins are granted automatically from the templates. Everything else is denied; this
+# adds the one other destination the runtime needs.
+apiVersion: api.kagent.dev/v1alpha3
+kind: EgressPolicy
+metadata:
+  name: credit-agents-telemetry
+spec:
+  destinations:
+    - origin: http://otel-collector.monitoring.svc.cluster.local:4317

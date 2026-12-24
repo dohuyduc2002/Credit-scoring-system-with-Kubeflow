@@ -1,0 +1,43 @@
+# Credit agents: MCP tool servers and the kagent 1.1 resources. Namespaces come from ../namespaces;
+# kagent, its CRDs, Substrate and the kagent-default WorkerPool come from ../../helm/kagent.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: credit-agents
+resources:
+  - credit-mcp.yaml
+  - insights-mcp.yaml
+  - networkpolicy.yaml
+  - kagent/modelconfig.yaml
+  - kagent/remotemcpservers.yaml
+  - kagent/agenttemplates.yaml
+  - kagent/harness.yaml
+  - kagent/egresspolicy.yaml
+  - kagent/agent.yaml
+images:
+  - name: credit-agents
+    newTag: "1.0.0"
+generatorOptions:
+  # kagent references ConfigMaps by name and kustomize cannot rewrite names inside custom resources.
+  disableNameSuffixHash: true
+configMapGenerator:
+  - name: credit-agents-env
+    literals:
+      - CREDIT_API_URL=http://credit-api.credit-serving.svc.cluster.local:8000
+      - WAREHOUSE_HOST=warehouse-postgres.data-platform.svc.cluster.local
+      - WAREHOUSE_PORT=5432
+      - WAREHOUSE_DB=credit
+      # "openai" with EMBEDDINGS_URL and EMBEDDINGS_MODEL switches to an embedding service. The ingestion
+      # job must use the same values: search refuses vectors written by another model.
+      - EMBEDDINGS_BACKEND=hashing
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector.monitoring.svc.cluster.local:4317
+  - name: credit-prompts
+    files:
+      - prompts/safety.md
+      - prompts/coordinator.md
+      - prompts/risk-analyst.md
+      - prompts/policy-specialist.md
+      - prompts/monitoring-specialist.md
+      - prompts/decision-report.schema.json
+    options:
+      labels:
+        kagent.dev/prompt-library: "true"
