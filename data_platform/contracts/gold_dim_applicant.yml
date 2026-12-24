@@ -1,0 +1,19 @@
+table: gold.dim_applicant
+columns:
+  - {name: applicant_key, type: text, nullable: false}
+  - {name: sk_id_curr, type: bigint, nullable: false}
+  - {name: code_gender, type: text, nullable: true}
+  - {name: flag_own_car, type: text, nullable: true}
+  - {name: flag_own_realty, type: text, nullable: true}
+  - {name: cnt_children, type: integer, nullable: true}
+  - {name: cnt_fam_members, type: double precision, nullable: true}
+  - {name: amt_income_total, type: double precision, nullable: true}
+  - {name: name_income_type, type: text, nullable: true}
+  - {name: name_education_type, type: text, nullable: true}
+  - {name: name_family_status, type: text, nullable: true}
+  - {name: name_housing_type, type: text, nullable: true}
+  - {name: occupation_type, type: text, nullable: true}
+  - {name: organization_type, type: text, nullable: true}
+  - {name: valid_from, type: timestamptz, nullable: false}
+  - {name: valid_to, type: timestamptz, nullable: true}
+  - {name: is_current, type: boolean, nullable: false}

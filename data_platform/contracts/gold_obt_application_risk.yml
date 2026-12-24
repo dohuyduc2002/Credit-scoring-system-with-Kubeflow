@@ -1,0 +1,25 @@
+table: gold.obt_application_risk
+columns:
+  - {name: sk_id_curr, type: bigint, nullable: false}
+  - {name: application_date, type: date, nullable: false}
+  - {name: target, type: integer, nullable: true}
+  - {name: name_contract_type, type: text, nullable: true}
+  - {name: code_gender, type: text, nullable: true}
+  - {name: name_income_type, type: text, nullable: true}
+  - {name: name_education_type, type: text, nullable: true}
+  - {name: name_family_status, type: text, nullable: true}
+  - {name: name_housing_type, type: text, nullable: true}
+  - {name: occupation_type, type: text, nullable: true}
+  - {name: organization_type, type: text, nullable: true}
+  - {name: age_years, type: double precision, nullable: true}
+  - {name: amt_income_total, type: double precision, nullable: true}
+  - {name: amt_credit, type: double precision, nullable: true}
+  - {name: amt_annuity, type: double precision, nullable: true}
+  - {name: credit_income_ratio, type: double precision, nullable: true}
+  - {name: annuity_income_ratio, type: double precision, nullable: true}
+  - {name: ext_source_mean, type: double precision, nullable: true}
+  - {name: external_risk_band, type: text, nullable: false}
+  - {name: bureau_loan_count, type: double precision, nullable: false}
+  - {name: bureau_overdue_sum, type: double precision, nullable: false}
+  - {name: prev_refused_count, type: double precision, nullable: false}
+  - {name: inst_late_payment_rate, type: double precision, nullable: true}

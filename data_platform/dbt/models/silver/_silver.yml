@@ -1,0 +1,63 @@
+version: 2
+
+models:
+  - name: applications
+    description: One row per applicant, latest delivery; day sentinel 365243 and XNA become null.
+    columns:
+      - name: sk_id_curr
+        data_tests: [unique, not_null]
+      - name: target
+        data_tests:
+          - accepted_values:
+              arguments: {values: [0, 1], quote: false}
+      - name: application_date
+        data_tests: [not_null]
+  - name: bureau
+    columns:
+      - name: sk_id_bureau
+        data_tests: [unique, not_null]
+      - name: sk_id_curr
+        data_tests:
+          - relationships:
+              arguments: {to: ref('applications'), field: sk_id_curr}
+  - name: bureau_balance
+    columns:
+      - name: sk_id_bureau
+        data_tests: [not_null]
+  - name: previous_applications
+    columns:
+      - name: sk_id_prev
+        data_tests: [unique, not_null]
+      - name: name_contract_status
+        data_tests:
+          - accepted_values:
+              arguments: {values: [Approved, Refused, Canceled, Unused offer]}
+  - name: installments_payments
+    columns:
+      - name: installment_row_id
+        data_tests: [unique, not_null]
+  - name: pos_cash_balance
+    columns:
+      - name: sk_id_prev
+        data_tests: [not_null]
+  - name: credit_card_balance
+    columns:
+      - name: sk_id_prev
+        data_tests: [not_null]
+
+unit_tests:
+  - name: applications_cleans_sentinels_and_keeps_latest_delivery
+    model: applications
+    overrides:
+      macros:
+        is_incremental: false
+    given:
+      - input: source('bronze', 'applications')
+        rows:
+          - {sk_id_curr: 1, days_employed: 365243, code_gender: XNA, amt_credit: 1, _batch_id: a, _ingested_at: "2026-01-01 00:00:00+00"}
+          - {sk_id_curr: 1, days_employed: 365243, code_gender: XNA, amt_credit: 2, _batch_id: b, _ingested_at: "2026-01-02 00:00:00+00"}
+          - {sk_id_curr: 2, days_employed: -100, code_gender: F, amt_credit: 3, _batch_id: a, _ingested_at: "2026-01-01 00:00:00+00"}
+    expect:
+      rows:
+        - {sk_id_curr: 1, days_employed: null, code_gender: null, amt_credit: 2, is_days_employed_anomaly: true}
+        - {sk_id_curr: 2, days_employed: -100, code_gender: F, amt_credit: 3, is_days_employed_anomaly: false}

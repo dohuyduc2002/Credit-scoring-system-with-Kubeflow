@@ -1,0 +1,13 @@
+table: gold.fct_bureau_credits
+columns:
+  - {name: sk_id_bureau, type: bigint, nullable: false}
+  - {name: sk_id_curr, type: bigint, nullable: false}
+  - {name: application_date, type: date, nullable: false}
+  - {name: credit_date, type: date, nullable: false}
+  - {name: days_credit, type: integer, nullable: false}
+  - {name: credit_active, type: text, nullable: true}
+  - {name: credit_type, type: text, nullable: true}
+  - {name: amt_credit_sum, type: double precision, nullable: true}
+  - {name: amt_credit_sum_debt, type: double precision, nullable: true}
+  - {name: amt_credit_sum_overdue, type: double precision, nullable: true}
+  - {name: _ingested_at, type: timestamptz, nullable: false}

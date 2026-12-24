@@ -1,0 +1,9 @@
+# gold.metric_daily, created by ingestion/sql and filled by publish-metrics.
+table: gold.metric_daily
+columns:
+  - {name: metric_name, type: text, nullable: false}
+  - {name: metric_date, type: date, nullable: false}
+  - {name: dimension_name, type: text, nullable: false}
+  - {name: dimension_value, type: text, nullable: false}
+  - {name: metric_value, type: double precision, nullable: true}
+  - {name: published_at, type: timestamptz, nullable: false}

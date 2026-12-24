@@ -1,0 +1,11 @@
+saved_queries:
+  - name: monthly_application_risk
+    description: Monthly volume, default rate and exposure by contract type.
+    query_params:
+      metrics:
+        - application_count
+        - default_rate
+        - total_credit_amount
+      group_by:
+        - TimeDimension('application__application_date', 'month')
+        - Dimension('application__name_contract_type')

@@ -1,0 +1,21 @@
+version: 2
+sources:
+- name: bronze
+  schema: bronze
+  config:
+    loaded_at_field: _ingested_at
+    freshness:
+      warn_after:
+        count: 2
+        period: day
+      error_after:
+        count: 7
+        period: day
+  tables:
+  - name: applications
+  - name: bureau
+  - name: bureau_balance
+  - name: previous_applications
+  - name: pos_cash_balance
+  - name: installments_payments
+  - name: credit_card_balance

@@ -1,0 +1,523 @@
+version: 2
+models:
+- name: dim_applicant
+  columns:
+  - name: applicant_key
+    data_type: text
+    constraints:
+    - type: not_null
+    data_tests:
+    - unique
+  - name: sk_id_curr
+    data_type: bigint
+    constraints:
+    - type: not_null
+  - name: code_gender
+    data_type: text
+  - name: flag_own_car
+    data_type: text
+  - name: flag_own_realty
+    data_type: text
+  - name: cnt_children
+    data_type: integer
+  - name: cnt_fam_members
+    data_type: double precision
+  - name: amt_income_total
+    data_type: double precision
+  - name: name_income_type
+    data_type: text
+  - name: name_education_type
+    data_type: text
+  - name: name_family_status
+    data_type: text
+  - name: name_housing_type
+    data_type: text
+  - name: occupation_type
+    data_type: text
+  - name: organization_type
+    data_type: text
+  - name: valid_from
+    data_type: timestamptz
+    constraints:
+    - type: not_null
+  - name: valid_to
+    data_type: timestamptz
+  - name: is_current
+    data_type: boolean
+    constraints:
+    - type: not_null
+- name: dim_date
+  time_spine:
+    standard_granularity_column: date_day
+  columns:
+  - name: date_day
+    data_type: date
+    constraints:
+    - type: not_null
+    data_tests:
+    - unique
+    granularity: day
+  - name: year
+    data_type: integer
+    constraints:
+    - type: not_null
+  - name: quarter
+    data_type: integer
+    constraints:
+    - type: not_null
+  - name: month
+    data_type: integer
+    constraints:
+    - type: not_null
+  - name: month_start
+    data_type: date
+    constraints:
+    - type: not_null
+  - name: iso_day_of_week
+    data_type: integer
+    constraints:
+    - type: not_null
+  - name: is_weekend
+    data_type: boolean
+    constraints:
+    - type: not_null
+- name: dim_contract_type
+  columns:
+  - name: contract_type_key
+    data_type: text
+    constraints:
+    - type: not_null
+    data_tests:
+    - unique
+  - name: name_contract_type
+    data_type: text
+    constraints:
+    - type: not_null
+    data_tests:
+    - unique
+    - accepted_values:
+        arguments:
+          values:
+          - Cash loans
+          - Revolving loans
+          - Consumer loans
+          - XNA
+- name: fct_applications
+  semantic_model: true
+  agg_time_dimension: application_date
+  metrics:
+  - name: application_count
+    description: Number of applications.
+    label: Application count
+    type: simple
+    agg: count
+    expr: sk_id_curr
+  - name: default_rate
+    description: Share of labelled applications that defaulted.
+    label: Default rate
+    type: simple
+    agg: average
+    expr: target
+  - name: total_credit_amount
+    description: Credit amount applied for.
+    label: Total credit amount
+    type: simple
+    agg: sum
+    expr: amt_credit
+  - name: avg_credit_income_ratio
+    description: Mean credit to income ratio.
+    label: Avg credit income ratio
+    type: simple
+    agg: average
+    expr: credit_income_ratio
+  - name: cumulative_credit_amount
+    description: Running total of credit applied for.
+    label: Cumulative credit amount
+    type: cumulative
+    input_metric: total_credit_amount
+  - name: avg_credit_amount
+    description: Credit amount per application.
+    label: Avg credit amount
+    type: ratio
+    numerator: total_credit_amount
+    denominator: application_count
+  columns:
+  - name: sk_id_curr
+    data_type: bigint
+    constraints:
+    - type: not_null
+    data_tests:
+    - unique
+    entity:
+      type: primary
+      name: application
+  - name: application_date
+    data_type: date
+    constraints:
+    - type: not_null
+    data_tests:
+    - relationships:
+        arguments:
+          to: ref('dim_date')
+          field: date_day
+    granularity: day
+    dimension:
+      type: time
+  - name: contract_type_key
+    data_type: text
+    data_tests:
+    - relationships:
+        arguments:
+          to: ref('dim_contract_type')
+          field: contract_type_key
+  - name: name_contract_type
+    data_type: text
+    dimension:
+      type: categorical
+  - name: name_income_type
+    data_type: text
+    dimension:
+      type: categorical
+  - name: code_gender
+    data_type: text
+    dimension:
+      type: categorical
+  - name: target
+    data_type: integer
+    data_tests:
+    - accepted_values:
+        arguments:
+          values:
+          - 0
+          - 1
+          quote: false
+  - name: amt_income_total
+    data_type: double precision
+  - name: amt_credit
+    data_type: double precision
+  - name: amt_annuity
+    data_type: double precision
+  - name: amt_goods_price
+    data_type: double precision
+  - name: credit_income_ratio
+    data_type: double precision
+  - name: _ingested_at
+    data_type: timestamptz
+    constraints:
+    - type: not_null
+- name: fct_bureau_credits
+  columns:
+  - name: sk_id_bureau
+    data_type: bigint
+    constraints:
+    - type: not_null
+    data_tests:
+    - unique
+  - name: sk_id_curr
+    data_type: bigint
+    constraints:
+    - type: not_null
+    data_tests:
+    - relationships:
+        arguments:
+          to: ref('fct_applications')
+          field: sk_id_curr
+  - name: application_date
+    data_type: date
+    constraints:
+    - type: not_null
+  - name: credit_date
+    data_type: date
+    constraints:
+    - type: not_null
+  - name: days_credit
+    data_type: integer
+    constraints:
+    - type: not_null
+  - name: credit_active
+    data_type: text
+  - name: credit_type
+    data_type: text
+  - name: amt_credit_sum
+    data_type: double precision
+  - name: amt_credit_sum_debt
+    data_type: double precision
+  - name: amt_credit_sum_overdue
+    data_type: double precision
+  - name: _ingested_at
+    data_type: timestamptz
+    constraints:
+    - type: not_null
+- name: fct_installments
+  semantic_model: true
+  agg_time_dimension: due_date
+  metrics:
+  - name: late_payment_rate
+    description: Share of paid instalments paid after the due date.
+    label: Late payment rate
+    type: simple
+    agg: average
+    expr: is_late
+  columns:
+  - name: installment_row_id
+    data_type: text
+    constraints:
+    - type: not_null
+    data_tests:
+    - unique
+    entity:
+      type: primary
+      name: installment
+  - name: sk_id_prev
+    data_type: bigint
+    constraints:
+    - type: not_null
+  - name: sk_id_curr
+    data_type: bigint
+    constraints:
+    - type: not_null
+    data_tests:
+    - relationships:
+        arguments:
+          to: ref('fct_applications')
+          field: sk_id_curr
+    entity:
+      type: foreign
+      name: application
+  - name: due_date
+    data_type: date
+    constraints:
+    - type: not_null
+    granularity: day
+    dimension:
+      type: time
+  - name: days_instalment
+    data_type: integer
+    constraints:
+    - type: not_null
+  - name: days_entry_payment
+    data_type: integer
+  - name: amt_instalment
+    data_type: double precision
+  - name: amt_payment
+    data_type: double precision
+  - name: is_late
+    data_type: integer
+    data_tests:
+    - accepted_values:
+        arguments:
+          values:
+          - 0
+          - 1
+          quote: false
+  - name: payment_ratio
+    data_type: double precision
+  - name: _ingested_at
+    data_type: timestamptz
+    constraints:
+    - type: not_null
+- name: obt_application_risk
+  columns:
+  - name: sk_id_curr
+    data_type: bigint
+    constraints:
+    - type: not_null
+    data_tests:
+    - unique
+  - name: application_date
+    data_type: date
+    constraints:
+    - type: not_null
+  - name: target
+    data_type: integer
+  - name: name_contract_type
+    data_type: text
+  - name: code_gender
+    data_type: text
+  - name: name_income_type
+    data_type: text
+  - name: name_education_type
+    data_type: text
+  - name: name_family_status
+    data_type: text
+  - name: name_housing_type
+    data_type: text
+  - name: occupation_type
+    data_type: text
+  - name: organization_type
+    data_type: text
+  - name: age_years
+    data_type: double precision
+  - name: amt_income_total
+    data_type: double precision
+  - name: amt_credit
+    data_type: double precision
+  - name: amt_annuity
+    data_type: double precision
+  - name: credit_income_ratio
+    data_type: double precision
+  - name: annuity_income_ratio
+    data_type: double precision
+  - name: ext_source_mean
+    data_type: double precision
+  - name: external_risk_band
+    data_type: text
+    constraints:
+    - type: not_null
+  - name: bureau_loan_count
+    data_type: double precision
+    constraints:
+    - type: not_null
+  - name: bureau_overdue_sum
+    data_type: double precision
+    constraints:
+    - type: not_null
+  - name: prev_refused_count
+    data_type: double precision
+    constraints:
+    - type: not_null
+  - name: inst_late_payment_rate
+    data_type: double precision
+- name: feat_applicant_credit
+  columns:
+  - name: sk_id_curr
+    data_type: bigint
+    constraints:
+    - type: not_null
+    data_tests:
+    - unique
+    - relationships:
+        arguments:
+          to: ref('fct_applications')
+          field: sk_id_curr
+  - name: event_timestamp
+    data_type: timestamptz
+    constraints:
+    - type: not_null
+  - name: created_at
+    data_type: timestamptz
+    constraints:
+    - type: not_null
+  - name: target
+    data_type: integer
+  - name: amt_income_total
+    data_type: double precision
+  - name: amt_credit
+    data_type: double precision
+  - name: amt_annuity
+    data_type: double precision
+  - name: amt_goods_price
+    data_type: double precision
+  - name: cnt_children
+    data_type: double precision
+  - name: cnt_fam_members
+    data_type: double precision
+  - name: region_population_relative
+    data_type: double precision
+  - name: region_rating_client
+    data_type: double precision
+  - name: age_years
+    data_type: double precision
+  - name: employed_years
+    data_type: double precision
+  - name: registration_years
+    data_type: double precision
+  - name: id_publish_years
+    data_type: double precision
+  - name: own_car_age
+    data_type: double precision
+  - name: ext_source_1
+    data_type: double precision
+  - name: ext_source_2
+    data_type: double precision
+  - name: ext_source_3
+    data_type: double precision
+  - name: ext_source_mean
+    data_type: double precision
+  - name: credit_income_ratio
+    data_type: double precision
+  - name: annuity_income_ratio
+    data_type: double precision
+  - name: credit_goods_ratio
+    data_type: double precision
+  - name: bureau_loan_count
+    data_type: double precision
+    constraints:
+    - type: not_null
+  - name: bureau_active_count
+    data_type: double precision
+    constraints:
+    - type: not_null
+  - name: bureau_credit_sum
+    data_type: double precision
+    constraints:
+    - type: not_null
+  - name: bureau_debt_sum
+    data_type: double precision
+    constraints:
+    - type: not_null
+  - name: bureau_overdue_sum
+    data_type: double precision
+    constraints:
+    - type: not_null
+  - name: bureau_days_credit_max
+    data_type: double precision
+  - name: prev_application_count
+    data_type: double precision
+    constraints:
+    - type: not_null
+  - name: prev_refused_count
+    data_type: double precision
+    constraints:
+    - type: not_null
+  - name: prev_approved_rate
+    data_type: double precision
+  - name: inst_late_payment_rate
+    data_type: double precision
+  - name: inst_payment_ratio_mean
+    data_type: double precision
+  - name: pos_dpd_max
+    data_type: double precision
+  - name: cc_utilization_avg
+    data_type: double precision
+  - name: name_contract_type
+    data_type: text
+  - name: code_gender
+    data_type: text
+  - name: flag_own_car
+    data_type: text
+  - name: flag_own_realty
+    data_type: text
+  - name: name_income_type
+    data_type: text
+  - name: name_education_type
+    data_type: text
+  - name: name_family_status
+    data_type: text
+  - name: name_housing_type
+    data_type: text
+  - name: occupation_type
+    data_type: text
+  - name: organization_type
+    data_type: text
+
+unit_tests:
+  - name: installments_flags_late_and_drops_future
+    model: fct_installments
+    overrides:
+      macros:
+        is_incremental: false
+    given:
+      - input: ref('applications')
+        rows:
+          - {sk_id_curr: 1, application_date: "2025-01-31"}
+      - input: ref('installments_payments')
+        rows:
+          - {installment_row_id: late, sk_id_prev: 9, sk_id_curr: 1, days_instalment: -30, days_entry_payment: -20, amt_instalment: 100, amt_payment: 50, _ingested_at: "2026-01-01 00:00:00+00"}
+          - {installment_row_id: unpaid, sk_id_prev: 9, sk_id_curr: 1, days_instalment: -10, days_entry_payment: null, amt_instalment: 100, amt_payment: null, _ingested_at: "2026-01-01 00:00:00+00"}
+          - {installment_row_id: future_due, sk_id_prev: 9, sk_id_curr: 1, days_instalment: 5, days_entry_payment: null, amt_instalment: 100, amt_payment: null, _ingested_at: "2026-01-01 00:00:00+00"}
+          - {installment_row_id: paid_after, sk_id_prev: 9, sk_id_curr: 1, days_instalment: -1, days_entry_payment: 3, amt_instalment: 100, amt_payment: 100, _ingested_at: "2026-01-01 00:00:00+00"}
+    expect:
+      rows:
+        - {installment_row_id: late, due_date: "2025-01-01", is_late: 1, payment_ratio: 0.5}
+        - {installment_row_id: unpaid, due_date: "2025-01-21", is_late: null, payment_ratio: null}

@@ -1,0 +1,13 @@
+table: gold.fct_installments
+columns:
+  - {name: installment_row_id, type: text, nullable: false}
+  - {name: sk_id_prev, type: bigint, nullable: false}
+  - {name: sk_id_curr, type: bigint, nullable: false}
+  - {name: due_date, type: date, nullable: false}
+  - {name: days_instalment, type: integer, nullable: false}
+  - {name: days_entry_payment, type: integer, nullable: true}
+  - {name: amt_instalment, type: double precision, nullable: true}
+  - {name: amt_payment, type: double precision, nullable: true}
+  - {name: is_late, type: integer, nullable: true}
+  - {name: payment_ratio, type: double precision, nullable: true}
+  - {name: _ingested_at, type: timestamptz, nullable: false}

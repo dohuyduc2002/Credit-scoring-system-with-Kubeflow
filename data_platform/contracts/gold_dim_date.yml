@@ -1,0 +1,9 @@
+table: gold.dim_date
+columns:
+  - {name: date_day, type: date, nullable: false}
+  - {name: year, type: integer, nullable: false}
+  - {name: quarter, type: integer, nullable: false}
+  - {name: month, type: integer, nullable: false}
+  - {name: month_start, type: date, nullable: false}
+  - {name: iso_day_of_week, type: integer, nullable: false}
+  - {name: is_weekend, type: boolean, nullable: false}

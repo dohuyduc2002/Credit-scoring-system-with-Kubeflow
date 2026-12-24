@@ -1,0 +1,22 @@
+snapshots:
+  - name: snp_applicant
+    description: History of applicant attributes; a new version appears when a later batch changes one.
+    relation: ref('applications')
+    config:
+      schema: silver
+      unique_key: sk_id_curr
+      strategy: check
+      updated_at: _ingested_at
+      check_cols:
+        - code_gender
+        - flag_own_car
+        - flag_own_realty
+        - cnt_children
+        - cnt_fam_members
+        - amt_income_total
+        - name_income_type
+        - name_education_type
+        - name_family_status
+        - name_housing_type
+        - occupation_type
+        - organization_type

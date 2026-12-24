@@ -1,0 +1,21 @@
+version: 2
+
+exposures:
+  - name: credit_risk_dashboard
+    label: Credit risk dashboard (Metabase)
+    type: dashboard
+    maturity: medium
+    owner: {name: data-platform}
+    depends_on:
+      - ref('obt_application_risk')
+      - ref('fct_applications')
+      - ref('fct_installments')
+
+  - name: credit_underwriting_training
+    label: Training pipeline (KFP)
+    type: ml
+    maturity: medium
+    owner: {name: ml-platform}
+    description: Consumes the chronological snapshot exported from the feature table.
+    depends_on:
+      - ref('feat_applicant_credit')

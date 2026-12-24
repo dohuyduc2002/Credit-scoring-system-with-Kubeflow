@@ -1,0 +1,26 @@
+name: credit_platform
+version: "1.0.0"
+profile: credit_platform
+require-dbt-version: ">=1.12.0"
+
+model-paths: [models]
+macro-paths: [macros]
+snapshot-paths: [snapshots]
+test-paths: [tests]
+clean-targets: [target, dbt_packages]
+
+flags:
+  send_anonymous_usage_stats: false
+
+models:
+  credit_platform:
+    silver:
+      +schema: silver
+      +materialized: incremental
+      +incremental_strategy: delete+insert
+      +on_schema_change: fail
+    gold:
+      +schema: gold
+      +materialized: table
+      +contract:
+        enforced: true

@@ -1,0 +1,50 @@
+# gold.feat_applicant_credit. ML code reads this file; column order is the feature order.
+table: gold.feat_applicant_credit
+columns:
+  - {name: sk_id_curr, type: bigint, nullable: false, role: key}
+  - {name: event_timestamp, type: timestamptz, nullable: false, role: timestamp}
+  - {name: created_at, type: timestamptz, nullable: false, role: timestamp}
+  - {name: target, type: integer, nullable: true, role: target}
+  - {name: amt_income_total, type: double precision, nullable: true, role: numeric}
+  - {name: amt_credit, type: double precision, nullable: true, role: numeric}
+  - {name: amt_annuity, type: double precision, nullable: true, role: numeric}
+  - {name: amt_goods_price, type: double precision, nullable: true, role: numeric}
+  - {name: cnt_children, type: double precision, nullable: true, role: numeric}
+  - {name: cnt_fam_members, type: double precision, nullable: true, role: numeric}
+  - {name: region_population_relative, type: double precision, nullable: true, role: numeric}
+  - {name: region_rating_client, type: double precision, nullable: true, role: numeric}
+  - {name: age_years, type: double precision, nullable: true, role: numeric}
+  - {name: employed_years, type: double precision, nullable: true, role: numeric}
+  - {name: registration_years, type: double precision, nullable: true, role: numeric}
+  - {name: id_publish_years, type: double precision, nullable: true, role: numeric}
+  - {name: own_car_age, type: double precision, nullable: true, role: numeric}
+  - {name: ext_source_1, type: double precision, nullable: true, role: numeric}
+  - {name: ext_source_2, type: double precision, nullable: true, role: numeric}
+  - {name: ext_source_3, type: double precision, nullable: true, role: numeric}
+  - {name: ext_source_mean, type: double precision, nullable: true, role: numeric}
+  - {name: credit_income_ratio, type: double precision, nullable: true, role: numeric}
+  - {name: annuity_income_ratio, type: double precision, nullable: true, role: numeric}
+  - {name: credit_goods_ratio, type: double precision, nullable: true, role: numeric}
+  - {name: bureau_loan_count, type: double precision, nullable: false, role: numeric}
+  - {name: bureau_active_count, type: double precision, nullable: false, role: numeric}
+  - {name: bureau_credit_sum, type: double precision, nullable: false, role: numeric}
+  - {name: bureau_debt_sum, type: double precision, nullable: false, role: numeric}
+  - {name: bureau_overdue_sum, type: double precision, nullable: false, role: numeric}
+  - {name: bureau_days_credit_max, type: double precision, nullable: true, role: numeric}
+  - {name: prev_application_count, type: double precision, nullable: false, role: numeric}
+  - {name: prev_refused_count, type: double precision, nullable: false, role: numeric}
+  - {name: prev_approved_rate, type: double precision, nullable: true, role: numeric}
+  - {name: inst_late_payment_rate, type: double precision, nullable: true, role: numeric}
+  - {name: inst_payment_ratio_mean, type: double precision, nullable: true, role: numeric}
+  - {name: pos_dpd_max, type: double precision, nullable: true, role: numeric}
+  - {name: cc_utilization_avg, type: double precision, nullable: true, role: numeric}
+  - {name: name_contract_type, type: text, nullable: true, role: categorical}
+  - {name: code_gender, type: text, nullable: true, role: categorical}
+  - {name: flag_own_car, type: text, nullable: true, role: categorical}
+  - {name: flag_own_realty, type: text, nullable: true, role: categorical}
+  - {name: name_income_type, type: text, nullable: true, role: categorical}
+  - {name: name_education_type, type: text, nullable: true, role: categorical}
+  - {name: name_family_status, type: text, nullable: true, role: categorical}
+  - {name: name_housing_type, type: text, nullable: true, role: categorical}
+  - {name: occupation_type, type: text, nullable: true, role: categorical}
+  - {name: organization_type, type: text, nullable: true, role: categorical}

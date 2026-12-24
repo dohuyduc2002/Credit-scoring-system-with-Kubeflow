@@ -1,0 +1,4 @@
+table: gold.dim_contract_type
+columns:
+  - {name: contract_type_key, type: text, nullable: false}
+  - {name: name_contract_type, type: text, nullable: false}

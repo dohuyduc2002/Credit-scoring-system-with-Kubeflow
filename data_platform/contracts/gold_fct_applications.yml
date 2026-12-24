@@ -1,0 +1,15 @@
+table: gold.fct_applications
+columns:
+  - {name: sk_id_curr, type: bigint, nullable: false}
+  - {name: application_date, type: date, nullable: false}
+  - {name: contract_type_key, type: text, nullable: true}
+  - {name: name_contract_type, type: text, nullable: true}
+  - {name: name_income_type, type: text, nullable: true}
+  - {name: code_gender, type: text, nullable: true}
+  - {name: target, type: integer, nullable: true}
+  - {name: amt_income_total, type: double precision, nullable: true}
+  - {name: amt_credit, type: double precision, nullable: true}
+  - {name: amt_annuity, type: double precision, nullable: true}
+  - {name: amt_goods_price, type: double precision, nullable: true}
+  - {name: credit_income_ratio, type: double precision, nullable: true}
+  - {name: _ingested_at, type: timestamptz, nullable: false}
