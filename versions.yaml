@@ -1,0 +1,53 @@
+# Single source of truth for pinned versions (latest stable releases as of 2026-12-24).
+# tests/test_versions.py fails when a manifest, chart or lockfile drifts from this file.
+python: "3.12"
+kubeflow:
+  distribution: "26.10.0"          # github.com/kubeflow/manifests tag (renamed community-distribution)
+  distribution_commit: 7e4c522f87d293ac413d89e05a3935a9d76016ec
+  pipelines_backend: "2.18.0"
+  kfp_sdk: "2.18.3"
+  kserve: "0.21.0"
+  katib: "0.19.0"
+  trainer: "2.4.0"
+  istio: "1.31.3"
+  knative: "1.24.0"
+  cert_manager: "1.21.2"
+agents:
+  kagent: "1.1.1"
+  kagent_api: api.kagent.dev/v1alpha3
+  substrate: "1.1.0"
+data_platform:
+  airflow: "3.4.1"
+  airflow_helm_chart: "1.22.0"
+  astronomer_cosmos: "1.16.1"
+  dbt_core: "1.12.8"
+  dbt_postgres: "1.11.0"
+  dbt_metricflow: "0.16.0"
+  openmetadata: "2.1.2"
+  openmetadata_helm_chart: "2.1.2"
+  metabase: "0.66.3.3"
+  postgres: "18"                   # 19.0 is a brand-new .0 major; 18 is the newest patched one (18.7)
+  pgvector: "1.0.0"
+ml:
+  mlflow: "3.19.0"
+  mlflow_helm_chart: "1.11.7"
+  scikit_learn: "1.10.0"
+  xgboost: "3.5.0"
+  lightgbm: "4.7.0"
+  optuna: "5.1.0"
+  optbinning: "1.1.0"
+  pandas: "2.3.3"                  # 3.x is not yet accepted by kserve/kfp dependants
+  fastapi: "0.168.4"
+  evidently: "0.7.23"
+platform:
+  terraform: "1.17.3"
+  terraform_google: "8.12.0"
+  terraform_azurerm: "5.16.0"
+  seaweedfs: "4.59"                # replaces MinIO (repository archived)
+  kube_prometheus_stack: "96.9.5"
+  jaeger_helm_chart: "4.21.0"
+  jaeger: "2.23.0"
+  opentelemetry_collector_chart: "0.185.0"
+  opentelemetry_sdk: "1.46.2"
+  filebeat: "9.6.0"
+  kubediagrams: "0.9.0"
