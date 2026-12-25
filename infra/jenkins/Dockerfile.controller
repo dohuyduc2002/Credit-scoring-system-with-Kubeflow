@@ -1,0 +1,11 @@
+# Jenkins controller. Builds run in the CI agent container (Dockerfile.agent) through the
+# host's Docker socket, so the controller only needs the Docker CLI and pipeline plugins.
+#   docker build -f infra/jenkins/Dockerfile.controller \
+#     -t docker.io/microwave1005/credit-jenkins:2.580.3 infra/jenkins
+FROM docker:29.10.2-cli AS docker
+
+FROM jenkins/jenkins:2.580.3-lts-jdk21
+COPY --from=docker /usr/local/bin/docker /usr/local/bin/docker
+COPY plugins.txt /usr/share/jenkins/ref/plugins.txt
+RUN jenkins-plugin-cli --plugin-file /usr/share/jenkins/ref/plugins.txt
+USER jenkins

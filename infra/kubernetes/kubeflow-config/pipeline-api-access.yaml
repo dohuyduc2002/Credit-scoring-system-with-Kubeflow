@@ -1,0 +1,19 @@
+# Upstream's ml-pipeline NetworkPolicy admits only profile namespaces and istio-system.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ml-pipeline-from-data-platform
+  namespace: kubeflow
+spec:
+  podSelector:
+    matchLabels:
+      app: ml-pipeline
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: data-platform
+      ports:
+        - port: 8888
+          protocol: TCP

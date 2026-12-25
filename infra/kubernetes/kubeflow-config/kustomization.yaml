@@ -1,0 +1,8 @@
+# Applied after infra/kubeflow.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - poddefault-kfp-access.yaml
+  - ci-pipeline-access.yaml
+  - pipeline-api-access.yaml

@@ -1,0 +1,120 @@
+# Single-node ClickHouse, the warehouse and dbt compute engine. Secret clickhouse-credentials
+# (CLICKHOUSE_USER=credit, CLICKHOUSE_PASSWORD) is created by infra/install.sh.
+# Backups: this is one replica on one disk. The bronze data can be reloaded from landing/ and the
+# rest rebuilt by dbt, except dbt snapshots (history): snapshot the volume on a schedule.
+apiVersion: v1
+kind: Service
+metadata:
+  name: clickhouse
+  labels: {app: clickhouse}
+spec:
+  selector: {app: clickhouse}
+  ports:
+    - {name: http, port: 8123, targetPort: http}
+    - {name: native, port: 9000, targetPort: native}
+    - {name: metrics, port: 9363, targetPort: metrics}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: clickhouse
+spec:
+  serviceName: clickhouse
+  replicas: 1
+  selector:
+    matchLabels: {app: clickhouse}
+  template:
+    metadata:
+      labels: {app: clickhouse}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 120
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        fsGroup: 101
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: clickhouse
+          image: clickhouse/clickhouse-server:26.12.6.9
+          # Bypass the image entrypoint, which rewrites the user configuration as root.
+          command: [clickhouse-server, --config-file=/etc/clickhouse-server/config.xml]
+          ports:
+            - {name: http, containerPort: 8123}
+            - {name: native, containerPort: 9000}
+            - {name: metrics, containerPort: 9363}
+          env:
+            - name: CLICKHOUSE_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: clickhouse-credentials, key: CLICKHOUSE_PASSWORD}
+          resources:
+            requests: {cpu: "1", memory: 4Gi}
+            limits: {cpu: "4", memory: 8Gi}
+          startupProbe:
+            httpGet: {path: /ping, port: http}
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: {path: /ping, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /ping, port: http}
+            periodSeconds: 20
+            failureThreshold: 6
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/clickhouse}
+            - {name: config, mountPath: /etc/clickhouse-server/config.d/platform.xml, subPath: server.xml}
+            - {name: config, mountPath: /etc/clickhouse-server/users.d/platform.xml, subPath: users.xml}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: config
+          configMap: {name: clickhouse-config}
+        - name: tmp
+          emptyDir: {}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests: {storage: 100Gi}
+---
+# Airflow, Metabase and the publish tasks live in data-platform; openmetadata reads the
+# catalogue; monitoring may only scrape metrics.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: clickhouse
+spec:
+  podSelector:
+    matchLabels: {app: clickhouse}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: data-platform}
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: openmetadata}
+      ports:
+        - {protocol: TCP, port: 8123}
+        - {protocol: TCP, port: 9000}
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: monitoring}
+      ports:
+        - {protocol: TCP, port: 9363}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: clickhouse
+spec:
+  selector:
+    matchLabels: {app: clickhouse}
+  endpoints:
+    - {port: metrics, path: /metrics, interval: 30s}

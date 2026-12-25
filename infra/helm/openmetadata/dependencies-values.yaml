@@ -1,0 +1,28 @@
+# open-metadata/openmetadata-dependencies 2.1.2: only OpenSearch is needed.
+# The database is app-postgres and Airflow is the platform's own.
+mysql:
+  enabled: false
+airflow:
+  enabled: false
+fuseki:
+  enabled: false
+opensearch:
+  singleNode: true
+  opensearchJavaOpts: "-Xms1g -Xmx1g"
+  persistence:
+    size: 30Gi
+    # fsGroup already owns the volume; skip the root busybox:latest chown.
+    enableInitChown: false
+  livenessProbe:
+    tcpSocket:
+      port: 9200
+    initialDelaySeconds: 60
+    periodSeconds: 20
+    failureThreshold: 6
+  resources:
+    requests:
+      cpu: 250m
+      memory: 2Gi
+    limits:
+      cpu: "1"
+      memory: 2Gi

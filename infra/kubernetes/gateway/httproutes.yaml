@@ -1,0 +1,143 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: mlflow
+  namespace: mlflow
+spec:
+  parentRefs:
+    - name: platform-gateway
+      namespace: platform-ingress
+      sectionName: https
+  hostnames: [mlflow.ducdh.com]
+  rules:
+    - backendRefs:
+        - name: mlflow
+          port: 5000
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: metabase
+  namespace: data-platform
+spec:
+  parentRefs:
+    - name: platform-gateway
+      namespace: platform-ingress
+      sectionName: https
+  hostnames: [metabase.ducdh.com]
+  rules:
+    - backendRefs:
+        - name: metabase
+          port: 3000
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: airflow
+  namespace: data-platform
+spec:
+  parentRefs:
+    - name: platform-gateway
+      namespace: platform-ingress
+      sectionName: https
+  hostnames: [airflow.ducdh.com]
+  rules:
+    - backendRefs:
+        - name: airflow-api-server
+          port: 8080
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: openmetadata
+  namespace: openmetadata
+spec:
+  parentRefs:
+    - name: platform-gateway
+      namespace: platform-ingress
+      sectionName: https
+  hostnames: [openmetadata.ducdh.com]
+  rules:
+    - backendRefs:
+        - name: openmetadata
+          port: 8585
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: credit-api
+  namespace: credit-serving
+spec:
+  parentRefs:
+    - name: platform-gateway
+      namespace: platform-ingress
+      sectionName: https
+  hostnames: [credit-api.ducdh.com]
+  rules:
+    - backendRefs:
+        - name: credit-api
+          port: 8000
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: grafana
+  namespace: monitoring
+spec:
+  parentRefs:
+    - name: platform-gateway
+      namespace: platform-ingress
+      sectionName: https
+  hostnames: [grafana.ducdh.com]
+  rules:
+    - backendRefs:
+        - name: grafana
+          port: 80
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: jaeger
+  namespace: monitoring
+spec:
+  parentRefs:
+    - name: platform-gateway
+      namespace: platform-ingress
+      sectionName: https
+  hostnames: [jaeger.ducdh.com]
+  rules:
+    - backendRefs:
+        - name: jaeger
+          port: 16686
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: s3
+  namespace: data-platform
+spec:
+  parentRefs:
+    - name: platform-gateway
+      namespace: platform-ingress
+      sectionName: https
+  hostnames: [s3.ducdh.com]
+  rules:
+    - backendRefs:
+        - name: seaweedfs-all-in-one
+          port: 8333
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: kubeflow
+  namespace: istio-system
+spec:
+  parentRefs:
+    - name: platform-gateway
+      namespace: platform-ingress
+      sectionName: https
+  hostnames: [kubeflow.ducdh.com]
+  rules:
+    - backendRefs:
+        - name: istio-ingressgateway
+          port: 80

@@ -1,0 +1,25 @@
+<!-- Merged over the image's config.xml. -->
+<clickhouse>
+    <listen_host>0.0.0.0</listen_host>
+    <!-- Logs go to stdout only; the root filesystem is read-only. -->
+    <logger>
+        <console>true</console>
+        <level>information</level>
+        <log remove="remove"/>
+        <errorlog remove="remove"/>
+    </logger>
+    <!-- 80 % of the container memory limit (8Gi), so queries fail before the kernel kills the pod. -->
+    <max_server_memory_usage>6871947673</max_server_memory_usage>
+    <prometheus>
+        <endpoint>/metrics</endpoint>
+        <port>9363</port>
+        <metrics>true</metrics>
+        <events>true</events>
+        <asynchronous_metrics>true</asynchronous_metrics>
+    </prometheus>
+    <!-- High-volume system tables nothing here reads; query_log stays for lineage. -->
+    <trace_log remove="remove"/>
+    <metric_log remove="remove"/>
+    <asynchronous_metric_log remove="remove"/>
+    <text_log remove="remove"/>
+</clickhouse>

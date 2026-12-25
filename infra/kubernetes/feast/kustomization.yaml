@@ -1,5 +1,5 @@
 # Feast online store and its two HTTP servers. Apply and materialize run from Airflow.
-# Secrets (created by infra/install.sh): app-db-credentials (APP_DB_USER, APP_DB_PASSWORD) and
+# Secrets (created by infra/install.sh): feast-db-credentials (APP_DB_USER, APP_DB_PASSWORD) and
 # feast-redis-credentials (REDIS_PASSWORD, FEAST_REDIS_URL).
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization

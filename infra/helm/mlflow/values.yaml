@@ -1,0 +1,83 @@
+# community-charts/mlflow 1.11.7. The official -full image carries the psycopg and
+# boto3 drivers and matches the server version pinned in versions.yaml.
+image:
+  repository: ghcr.io/mlflow/mlflow
+  tag: v3.19.0-full
+
+fullnameOverride: mlflow
+
+service:
+  port: 5000
+
+strategy:
+  type: Recreate
+
+initImages:
+  mlflowDbMigration:
+    repository: ghcr.io/mlflow/mlflow
+    tag: v3.19.0-full
+
+# The migration init container already waits for the database.
+backendStore:
+  databaseMigration: true
+  databaseConnectionCheck: false
+  postgres:
+    enabled: true
+    host: app-postgres.data-platform
+    port: 5432
+    database: mlflow
+    driver: psycopg2
+  existingDatabaseSecret:
+    name: mlflow-db
+    usernameKey: username
+    passwordKey: password
+
+# Clients send artifacts through the server, so only MLflow holds the S3 key.
+artifactRoot:
+  proxiedArtifactStorage: true
+  defaultArtifactRoot: mlflow-artifacts:/
+  s3:
+    enabled: true
+    bucket: mlflow
+    path: artifacts
+    existingSecret:
+      name: lake-credentials
+      keyOfAccessKeyId: AWS_ACCESS_KEY_ID
+      keyOfSecretAccessKey: AWS_SECRET_ACCESS_KEY
+
+extraEnvVars:
+  MLFLOW_S3_ENDPOINT_URL: http://seaweedfs-all-in-one.data-platform:8333
+
+# MLflow 3 rejects unknown Host headers (DNS-rebinding protection).
+serverAllowedHosts:
+  - mlflow.ducdh.com
+  - mlflow
+  - mlflow:5000
+  - mlflow.mlflow
+  - mlflow.mlflow:5000
+  - mlflow.mlflow.svc.cluster.local:5000
+  # CI reaches the registry through kubectl port-forward.
+  - 127.0.0.1:5000
+  - localhost:5000
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 1Gi
+  limits:
+    cpu: "1"
+    memory: 2Gi
+
+# The root filesystem is read-only; the server needs a scratch directory.
+extraVolumes:
+  - name: tmp
+    emptyDir: {}
+extraVolumeMounts:
+  - name: tmp
+    mountPath: /tmp
+
+serviceMonitor:
+  enabled: true
+  namespace: monitoring
+  labels:
+    release: kube-prometheus-stack

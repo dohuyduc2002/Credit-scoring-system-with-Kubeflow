@@ -1,0 +1,27 @@
+# jaegertracing/jaeger chart 4.21.0 (Jaeger 2.23.0). With no user config the v2
+# binary runs all-in-one with in-memory storage and OTLP on 4317/4318; traces are
+# lost on restart, which is acceptable for a demo cluster.
+fullnameOverride: jaeger
+
+jaeger:
+  image:
+    tag: 2.23.0
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    runAsGroup: 10001
+    fsGroup: 10001
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: [ALL]
+  resources:
+    requests:
+      cpu: 200m
+      memory: 512Mi
+    limits:
+      cpu: "1"
+      memory: 2Gi

@@ -1,0 +1,55 @@
+# Upstream Istio sets a mesh-wide deny-all, so the gateway needs an ALLOW rule.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: platform-gateway-allow
+  namespace: platform-ingress
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: platform-gateway
+  action: ALLOW
+  rules:
+    - {}
+---
+# MLflow, Jaeger and the Credit API have no login: only private networks reach
+# them. Add your office or VPN CIDR here to open them further.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: platform-gateway-private-hosts
+  namespace: platform-ingress
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: platform-gateway
+  action: DENY
+  rules:
+    - from:
+        - source:
+            notIpBlocks: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16]
+      to:
+        - operation:
+            hosts: [mlflow.ducdh.com, jaeger.ducdh.com, credit-api.ducdh.com]
+---
+# Upstream's istio-system NetworkPolicies do not admit the platform gateway.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-platform-gateway
+  namespace: istio-system
+spec:
+  podSelector:
+    matchLabels:
+      app: istio-ingressgateway
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: platform-ingress
+      ports:
+        - port: 8080
+          protocol: TCP

@@ -1,0 +1,50 @@
+#cloud-config
+package_update: true
+package_upgrade: true
+packages: [ca-certificates, curl, git, openssl]
+
+write_files:
+  # Elasticsearch needs this many memory maps.
+  - path: /etc/sysctl.d/99-elasticsearch.conf
+    content: |
+      vm.max_map_count = 262144
+  # docker-elk ships `changeme` passwords; replace them before the first start.
+  - path: /opt/bootstrap-elk.sh
+    permissions: "0700"
+    content: |
+      #!/bin/bash
+      set -euo pipefail
+      git clone https://github.com/deviantony/docker-elk.git /opt/docker-elk
+      cd /opt/docker-elk
+      git checkout --quiet ${elk_revision}
+      for name in ELASTIC LOGSTASH_INTERNAL KIBANA_SYSTEM; do
+        sed -i "s/^$${name}_PASSWORD=.*/$${name}_PASSWORD='$(openssl rand -hex 24)'/" .env
+      done
+      chmod 600 .env
+      # Elasticsearch is for the other containers only.
+      sed -i -E 's/^([[:space:]]*- )(9200:9200|9300:9300)/\1127.0.0.1:\2/' docker-compose.yml
+      docker compose up setup
+      docker compose up -d
+
+runcmd:
+  - install -m 0755 -d /etc/apt/keyrings
+  - curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+  - echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu noble stable" > /etc/apt/sources.list.d/docker.list
+  - apt-get update
+  - apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+  - usermod -aG docker ${admin_username}
+  - sysctl --system
+%{ for host, address in host_aliases ~}
+  - echo "${address} ${host}" >> /etc/hosts
+%{ endfor ~}
+  - /opt/bootstrap-elk.sh
+  - install -d -o 1000 -g 1000 /var/jenkins_home
+  # The Docker socket is root-equivalent: keep Jenkins reachable from admin_cidr only.
+  - >-
+    docker run -d --name jenkins --restart unless-stopped
+    -p 8080:8080
+    --group-add "$(stat -c %g /var/run/docker.sock)"
+    -v /etc/hosts:/etc/hosts:ro
+    -v /var/jenkins_home:/var/jenkins_home
+    -v /var/run/docker.sock:/var/run/docker.sock
+    ${jenkins_image}

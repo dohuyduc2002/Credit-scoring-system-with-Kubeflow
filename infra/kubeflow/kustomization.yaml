@@ -1,0 +1,102 @@
+# Kubeflow Community Distribution 26.10.0 for GKE (see README.md).
+# Selection and overlay choices follow ./manifests/example/kustomization.yaml.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+sortOptions:
+  order: legacy
+  legacySortOptions:
+    orderFirst:
+      - Namespace
+      - ResourceQuota
+      - StorageClass
+      - CustomResourceDefinition
+      - MutatingWebhookConfiguration
+      - ServiceAccount
+      - PodSecurityPolicy
+      - NetworkPolicy
+      - Role
+      - ClusterRole
+      - RoleBinding
+      - ClusterRoleBinding
+      - ConfigMap
+      - Secret
+      - Endpoints
+      - Service
+      - LimitRange
+      - PriorityClass
+      - PersistentVolume
+      - PersistentVolumeClaim
+      - Deployment
+      - StatefulSet
+      - CronJob
+      - PodDisruptionBudget
+    orderLast:
+      - ValidatingWebhookConfiguration
+
+resources:
+  - manifests/common/cert-manager/base
+  - manifests/common/cert-manager/overlays/kubeflow
+  - manifests/common/istio/istio-crds/base
+  - manifests/common/istio/istio-namespace/base
+  # GKE mounts /opt/cni/bin read-only; this overlay moves the Istio CNI binaries.
+  - manifests/common/istio/istio-install/overlays/gke
+  # m2m-dex-only works on every cluster; CI authenticates through a port-forward instead.
+  - manifests/common/oauth2-proxy/overlays/m2m-dex-only
+  - manifests/common/dex/overlays/oauth2-proxy
+  - manifests/common/knative/knative-serving/overlays/gateways
+  - manifests/common/istio/cluster-local-gateway/base
+  - manifests/common/kubeflow-namespace/base
+  - manifests/common/kubeflow-roles/base
+  - manifests/common/istio/kubeflow-istio-resources/base
+  - manifests/applications/pipeline/overlays
+  - manifests/applications/katib/upstream/installs/katib-with-kubeflow
+  - manifests/applications/dashboard/overlays/istio
+  - manifests/applications/workspaces/overlays/istio
+  - manifests/applications/trainer/overlays
+  - manifests/common/user-namespace/base
+  - manifests/applications/kserve/kserve
+  - manifests/applications/kserve/kserve-ui
+
+patches:
+  # Upstream ships well-known credentials. Delete them; infra/install.sh creates
+  # these Secrets with random values before this overlay is applied.
+  - patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: dex-passwords
+        namespace: auth
+  - patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: dex-oidc-client
+        namespace: auth
+  - patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: oauth2-proxy
+        namespace: oauth2-proxy
+  - patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: mlpipeline-minio-artifact
+        namespace: kubeflow
+  - patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: katib-mysql-secrets
+        namespace: kubeflow
+  - path: patches/dashboard-links.yaml
+    target:
+      kind: ConfigMap
+      name: dashboard-config

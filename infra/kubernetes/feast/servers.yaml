@@ -42,7 +42,7 @@ spec:
             - {name: APP_DB_PORT, value: "5432"}
             - {name: APP_DB_NAME, value: credit}
           envFrom:
-            - secretRef: {name: app-db-credentials}
+            - secretRef: {name: feast-db-credentials}
             - secretRef: {name: feast-redis-credentials}
           resources:
             requests: {cpu: 100m, memory: 512Mi}
@@ -121,7 +121,7 @@ spec:
             - {name: APP_DB_PORT, value: "5432"}
             - {name: APP_DB_NAME, value: credit}
           envFrom:
-            - secretRef: {name: app-db-credentials}
+            - secretRef: {name: feast-db-credentials}
             - secretRef: {name: feast-redis-credentials}
           resources:
             requests: {cpu: 100m, memory: 512Mi}

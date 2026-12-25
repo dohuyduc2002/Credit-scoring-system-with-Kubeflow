@@ -1,0 +1,154 @@
+# apache/airflow chart 1.22.0 running Airflow 3.4.1 with KubernetesExecutor.
+# DAGs and the component virtualenvs are baked into one image
+# (infra/docker/airflow.Dockerfile); there is no git-sync.
+airflowVersion: "3.4.1"
+
+images:
+  airflow:
+    repository: docker.io/microwave1005/credit-airflow
+    tag: 0.1.0
+
+executor: KubernetesExecutor
+fullnameOverride: airflow
+useStandardNaming: true
+
+# Secrets created by infra/install.sh.
+fernetKeySecretName: airflow-fernet-key
+apiSecretKeySecretName: airflow-api-secret-key
+jwtSecretName: airflow-jwt-secret
+data:
+  metadataSecretName: airflow-metadata
+postgresql:
+  enabled: false
+
+# Endpoints (ConfigMap platform-env) and database and lake credentials for DAG tasks.
+extraEnvFrom: |
+  - configMapRef:
+      name: platform-env
+  - secretRef:
+      name: clickhouse-credentials
+  - secretRef:
+      name: app-db-credentials
+  - secretRef:
+      name: feast-redis-credentials
+  - secretRef:
+      name: lake-credentials
+
+# Catalogue ingestion (openmetadata_ingestion DAG). The bot token exists only after OpenMetadata
+# has started, so it is optional until install.sh has stored it.
+extraEnv: |
+  - name: AIRFLOW_API_PASSWORD
+    valueFrom:
+      secretKeyRef: {name: airflow-admin, key: password}
+  - name: METABASE_ADMIN_EMAIL
+    valueFrom:
+      secretKeyRef: {name: metabase-admin, key: METABASE_ADMIN_EMAIL}
+  - name: METABASE_ADMIN_PASSWORD
+    valueFrom:
+      secretKeyRef: {name: metabase-admin, key: METABASE_ADMIN_PASSWORD}
+  - name: OPENMETADATA_JWT_TOKEN
+    valueFrom:
+      secretKeyRef: {name: openmetadata-bot, key: token, optional: true}
+
+securityContexts:
+  pod:
+    runAsNonRoot: true
+    runAsUser: 50000
+    runAsGroup: 0
+    fsGroup: 0
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop: [ALL]
+
+createUserJob:
+  resources:
+    requests: {cpu: 100m, memory: 512Mi}
+    limits: {cpu: 500m, memory: 1Gi}
+  # The password is piped to the prompt, so it never appears in a process list.
+  args:
+    - bash
+    - -c
+    - >-
+      printf '%s\n%s\n' "$ADMIN_PASSWORD" "$ADMIN_PASSWORD" |
+      airflow users create -r Admin -u admin -e "admin@localhost" -f Airflow -l Admin
+  env:
+    - name: ADMIN_PASSWORD
+      valueFrom:
+        secretKeyRef:
+          name: airflow-admin
+          key: password
+# Both jobs stay Helm hooks, so install.sh must not pass --wait for Airflow.
+migrateDatabaseJob:
+  resources:
+    requests: {cpu: 100m, memory: 512Mi}
+    limits: {cpu: "1", memory: 1Gi}
+
+workers:
+  kubernetes:
+    serviceAccount:
+      # Bound to kubeflow-pipelines-edit so model_monitoring can submit retraining.
+      name: airflow-worker
+    extraVolumes:
+      - name: kfp-token
+        projected:
+          sources:
+            - serviceAccountToken:
+                path: token
+                audience: pipelines.kubeflow.org
+                expirationSeconds: 7200
+    extraVolumeMounts:
+      - name: kfp-token
+        mountPath: /var/run/secrets/kubeflow/pipelines
+        readOnly: true
+    env:
+      - name: KF_PIPELINES_SA_TOKEN_PATH
+        value: /var/run/secrets/kubeflow/pipelines/token
+    resources:
+      requests:
+        cpu: 250m
+        memory: 1Gi
+      limits:
+        cpu: "2"
+        memory: 4Gi
+
+# No shared volume: GKE's default disks are ReadWriteOnce. Finished task pods are
+# kept so their logs stay readable with kubectl and Filebeat can ship them.
+logs:
+  persistence:
+    enabled: false
+config:
+  kubernetes_executor:
+    delete_worker_pods: "False"
+  core:
+    load_examples: "False"
+
+scheduler:
+  resources:
+    requests: {cpu: 250m, memory: 1Gi}
+    limits: {cpu: "1", memory: 2Gi}
+  logGroomerSidecar:
+    enabled: false
+apiServer:
+  resources:
+    requests: {cpu: 250m, memory: 1Gi}
+    limits: {cpu: "1", memory: 2Gi}
+dagProcessor:
+  enabled: true
+  resources:
+    requests: {cpu: 250m, memory: 1Gi}
+    limits: {cpu: "1", memory: 2Gi}
+  logGroomerSidecar:
+    enabled: false
+triggerer:
+  resources:
+    requests: {cpu: 100m, memory: 512Mi}
+    limits: {cpu: 500m, memory: 1Gi}
+  persistence:
+    enabled: false
+  logGroomerSidecar:
+    enabled: false
+statsd:
+  enabled: false

@@ -1,0 +1,108 @@
+"""Which test suites and images a change affects.
+
+python infra/jenkins/changed.py --base <commit>    # prints {"components": [...], "images": [...]}
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import subprocess
+from collections.abc import Iterable
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+COMPONENTS = ("data", "orchestration", "ml", "features", "streaming", "agents", "infra")
+IMAGES = {
+    "credit-ml": "ai_platform/ml/Dockerfile",
+    "credit-scorer": "ai_platform/serving/Dockerfile",
+    "credit-api": "ai_platform/inference/Dockerfile",
+    "credit-agents": "ai_platform/agents/Dockerfile",
+    "credit-features": "ai_platform/features/Dockerfile",
+    "credit-airflow": "infra/docker/airflow.Dockerfile",
+    "credit-data-platform": "infra/docker/data-platform.Dockerfile",
+    "credit-streaming": "infra/docker/streaming.Dockerfile",
+    "credit-flink-job": "infra/docker/flink.Dockerfile",
+    "credit-kafka-connect": "infra/docker/kafka-connect.Dockerfile",
+}
+# A change here can affect every suite.
+EVERYTHING = ("versions.yaml", "Makefile", "Jenkinsfile", "pytest.ini")
+# Path prefix -> suites besides "infra", which always runs. The first match wins.
+RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("data_platform/metadata/", ("orchestration",)),
+    ("data_platform/contracts/", ("data", "ml", "features", "streaming")),
+    ("data_platform/orchestration/", ("orchestration",)),
+    ("data_platform/bi/", ("orchestration",)),
+    ("data_platform/streaming/", ("streaming", "agents", "orchestration")),
+    ("tests/streaming/", ("streaming",)),
+    ("infra/kubernetes/streaming/", ("streaming",)),
+    ("data_platform/", ("data", "orchestration", "streaming")),
+    ("tests/data_platform/", ("data", "streaming")),
+    ("tests/orchestration/", ("orchestration",)),
+    ("infra/docker/", ("orchestration", "streaming")),
+    ("ai_platform/agents/", ("agents",)),
+    ("tests/agents/", ("agents",)),
+    ("infra/kubernetes/agents/", ("agents",)),
+    ("infra/kubernetes/agent-gateway/", ("agents",)),
+    ("infra/helm/kagent/", ("agents",)),
+    ("ai_platform/ml/contract.py", ("ml", "features", "orchestration")),
+    ("ai_platform/ml/", ("ml", "orchestration")),
+    ("ai_platform/features/", ("features", "orchestration")),
+    ("tests/features/", ("features",)),
+    ("ai_platform/serving/", ("ml",)),
+    ("ai_platform/inference/", ("ml",)),
+    ("ai_platform/__init__.py", ("ml", "features", "agents")),
+    ("tests/ml/", ("ml",)),
+)
+
+
+def components(changed: Iterable[str]) -> list[str]:
+    found = {"infra"}
+    for path in changed:
+        if path in EVERYTHING:
+            return list(COMPONENTS)
+        found.update(next((suites for prefix, suites in RULES if path.startswith(prefix)), ()))
+    return [name for name in COMPONENTS if name in found]
+
+
+def sources(dockerfile: str) -> list[str]:
+    """The Dockerfile and the repository paths it copies into its image."""
+    text = (ROOT / dockerfile).read_text()
+    lines = re.findall(r"^COPY (?!.*--from)(?:--\S+ )*(.+) \S+$", text, re.MULTILINE)
+    return [dockerfile, *(source.rstrip("/") for line in lines for source in line.split())]
+
+
+def images(changed: Iterable[str]) -> list[str]:
+    changed = list(changed)
+    return [
+        name
+        for name, dockerfile in IMAGES.items()
+        if any(
+            path == source or path.startswith(source + "/")
+            for source in sources(dockerfile)
+            for path in changed
+        )
+    ]
+
+
+def changed_files(base: str) -> list[str]:
+    """Files differing from ``base``; every tracked file when there is no usable base."""
+    known = base and not subprocess.run(
+        ["git", "cat-file", "-e", f"{base}^{{commit}}"], cwd=ROOT, check=False
+    ).returncode
+    command = ["git", "diff", "--name-only", "--no-renames", base] if known else ["git", "ls-files"]
+    return subprocess.run(
+        command, cwd=ROOT, check=True, capture_output=True, text=True
+    ).stdout.splitlines()
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--base", default="")
+    files = changed_files(parser.parse_args().base)
+    print(json.dumps({"components": components(files), "images": images(files)}))
+
+
+if __name__ == "__main__":
+    main()

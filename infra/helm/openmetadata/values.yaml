@@ -1,0 +1,63 @@
+# open-metadata/openmetadata 2.1.2. Ingestion workflows run in our own Airflow
+# (DAG openmetadata_ingestion), so the bundled pipeline service client is off.
+# The database is a separate one on app-postgres.
+image:
+  repository: openmetadata/server
+  pullPolicy: IfNotPresent
+
+openmetadata:
+  config:
+    elasticsearch:
+      host: opensearch
+      searchType: opensearch
+      port: 9200
+      scheme: http
+    database:
+      host: app-postgres.data-platform
+      port: 5432
+      driverClass: org.postgresql.Driver
+      dbScheme: postgresql
+      databaseName: openmetadata
+      auth:
+        username: openmetadata
+        password:
+          secretRef: openmetadata-db
+          secretKey: password
+      dbParams: "sslmode=disable"
+      maxSize: 20
+      minSize: 2
+      initialSize: 2
+    pipelineServiceClientConfig:
+      enabled: false
+    # The chart defaults are public keys; infra/install.sh generates these two.
+    jwtTokenConfiguration:
+      keysSecret:
+        secretRef: openmetadata-jwt-keys
+    fernetkey:
+      value: ""
+      secretRef: openmetadata-fernet
+      secretKey: fernet-key
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  fsGroup: 1000
+  seccompProfile:
+    type: RuntimeDefault
+securityContext:
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop: [ALL]
+
+resources:
+  requests:
+    cpu: 500m
+    memory: 2Gi
+  limits:
+    cpu: "2"
+    memory: 4Gi
+
+serviceMonitor:
+  enabled: true
+  labels:
+    release: kube-prometheus-stack

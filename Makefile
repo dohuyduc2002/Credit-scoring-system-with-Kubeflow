@@ -1,0 +1,80 @@
+# The checks Jenkins and GitHub Actions run. Needs uv, Java 17+, PostgreSQL with pgvector,
+# redis-server, clickhouse, agentgateway, kustomize and kubeconform on PATH
+# (infra/jenkins/install-tools.sh installs the last four).
+SHELL := /bin/bash
+.SHELLFLAGS := -o pipefail -c
+.DEFAULT_GOAL := test
+
+UV ?= uv
+RUFF := $(UV)x ruff@0.16.9
+SHELLCHECK := $(UV)x --from shellcheck-py==0.11.0.1 shellcheck
+PYTEST_COV := --with pytest-cov==7.1.0
+INFRA_PYTEST := $(UV) run --no-project --with pytest --with pyyaml pytest
+TERRAFORM_DIRS := infra/terraform/gke infra/terraform/aks infra/terraform/azure_vm
+export PYTHONDONTWRITEBYTECODE := 1
+export CLICKHOUSE_BINARY ?= $(shell command -v clickhouse)
+export CLICKHOUSE_BIN ?= $(CLICKHOUSE_BINARY)
+# Kafka, Flink and connector jars, downloaded once by tests/streaming/e2e/fetch.py.
+export STREAMING_E2E_HOME ?= $(HOME)/.cache/credit-streaming-e2e
+export KAFKA_HOME ?= $(STREAMING_E2E_HOME)/kafka
+# The virtual environments of the orchestration suites.
+export CREDIT_VENVS ?= $(HOME)/.cache/credit-venvs
+# For suites that start real servers: a skipped test fails the target.
+NO_SKIPS = 2>&1 | awk '{ print; fflush() } /[0-9]+ skipped/ { found = 1 } END { exit found }'
+
+.PHONY: lint test test-data test-orchestration test-ml test-features test-streaming test-agents test-infra \
+	dbt-parse validate terraform-validate
+
+lint:
+	$(RUFF) check --select E4,E7,E9,F,I --target-version py312 --per-file-ignores 'tests/**:E402' \
+		--extend-exclude infra/kubeflow/manifests ai_platform data_platform infra tests scripts
+	$(SHELLCHECK) infra/install.sh infra/jenkins/install-tools.sh \
+		infra/kubernetes/data-platform/10-databases.sh
+
+test: test-data test-orchestration test-ml test-features test-streaming test-agents test-infra
+
+test-data:
+	$(UV) run --locked --project data_platform $(PYTEST_COV) pytest tests/data_platform -rs \
+		--cov=data_platform.generation --cov=data_platform.ingestion \
+		--cov=data_platform.storage --cov=data_platform.manifest --cov-fail-under=80 $(NO_SKIPS)
+
+# DAG, compose-stack, Metabase and OpenMetadata suites, each in its own environment.
+test-orchestration:
+	data_platform/orchestration/test.sh -rs $(NO_SKIPS)
+
+test-ml:
+	$(UV) run --locked --project tests/ml $(PYTEST_COV) pytest tests/ml \
+		--cov=ai_platform.ml --cov=ai_platform.inference --cov=ai_platform.serving \
+		--cov-fail-under=80
+
+test-features:
+	$(UV) run --locked --project tests/features pytest tests/features -rs $(NO_SKIPS)
+
+$(STREAMING_E2E_HOME)/.fetched: tests/streaming/e2e/fetch.py
+	$(UV) run --no-project python $< $(STREAMING_E2E_HOME)
+	touch $@
+
+# -m "" adds the end-to-end pipeline, which pytest.ini leaves out by default.
+test-streaming: $(STREAMING_E2E_HOME)/.fetched
+	$(UV) run --locked --project data_platform/streaming pytest -c tests/streaming/pytest.ini \
+		-m "" -rs tests/streaming $(NO_SKIPS)
+
+test-agents: $(STREAMING_E2E_HOME)/.fetched
+	$(UV) run --frozen --project ai_platform/agents $(PYTEST_COV) pytest -c tests/agents/pytest.ini \
+		tests/agents -rs --cov=ai_platform.agents --cov-fail-under=80 $(NO_SKIPS)
+
+test-infra:
+	$(INFRA_PYTEST) tests/infra
+
+dbt-parse:
+	cd data_platform && $(UV) run --frozen dbt parse --project-dir dbt --profiles-dir dbt
+
+validate:
+	$(INFRA_PYTEST) tests/infra/test_manifests.py
+
+terraform-validate:
+	for dir in $(TERRAFORM_DIRS); do \
+		terraform -chdir=$$dir fmt -check -recursive && \
+		terraform -chdir=$$dir init -backend=false -input=false && \
+		terraform -chdir=$$dir validate || exit 1; \
+	done

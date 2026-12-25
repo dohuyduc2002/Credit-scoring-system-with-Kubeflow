@@ -1,0 +1,25 @@
+# Identity Jenkins and the model-monitoring DAG use to submit pipeline runs.
+# `kubectl create token kfp-ci --audience=pipelines.kubeflow.org` issues the token.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: kfp-ci
+  namespace: kubeflow-user-example-com
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: kfp-ci-pipelines-edit
+  namespace: kubeflow-user-example-com
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: kubeflow-pipelines-edit
+subjects:
+  - kind: ServiceAccount
+    name: kfp-ci
+    namespace: kubeflow-user-example-com
+  # model_monitoring retraining tasks (Airflow KubernetesExecutor pods).
+  - kind: ServiceAccount
+    name: airflow-worker
+    namespace: data-platform

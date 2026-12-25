@@ -1,0 +1,10 @@
+# One Istio-managed Gateway replaces ingress-nginx. Needs the Gateway API CRDs,
+# Istio and cert-manager (all present after infra/install.sh kubeflow).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - gateway.yaml
+  - certificate.yaml
+  - authorization.yaml
+  - httproutes.yaml

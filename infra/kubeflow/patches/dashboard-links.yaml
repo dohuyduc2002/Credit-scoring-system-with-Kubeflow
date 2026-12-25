@@ -1,0 +1,159 @@
+# Upstream links minus Model Registry (not installed; MLflow is the registry here),
+# plus the platform UIs served by infra/kubernetes/gateway.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: dashboard-config
+data:
+  settings: |-
+    {
+      "DASHBOARD_FORCE_IFRAME": true
+    }
+  links: |-
+    {
+      "menuLinks": [
+        {
+          "icon": "book",
+          "link": "/workspaces/",
+          "text": "Workspaces",
+          "type": "item"
+        },
+        {
+          "icon": "settings",
+          "link": "/workspaces/workspacekinds/",
+          "text": "WorkspaceKinds",
+          "type": "item"
+        },
+        {
+          "icon": "kubeflow:katib",
+          "link": "/katib/",
+          "text": "Katib Experiments",
+          "type": "item"
+        },
+        {
+          "type": "item",
+          "link": "/kserve-endpoints/",
+          "text": "KServe Endpoints",
+          "icon": "kubeflow:models"
+        },
+        {
+          "icon": "kubeflow:pipeline-centered",
+          "items": [
+            {
+              "link": "/pipeline/#/pipelines",
+              "text": "Pipelines",
+              "type": "item"
+            },
+            {
+              "link": "/pipeline/#/experiments",
+              "text": "Experiments",
+              "type": "item"
+            },
+            {
+              "link": "/pipeline/#/runs",
+              "text": "Runs",
+              "type": "item"
+            },
+            {
+              "link": "/pipeline/#/recurringruns",
+              "text": "Recurring Runs",
+              "type": "item"
+            },
+            {
+              "link": "/pipeline/#/artifacts",
+              "text": "Artifacts",
+              "type": "item"
+            },
+            {
+              "link": "/pipeline/#/executions",
+              "text": "Executions",
+              "type": "item"
+            }
+          ],
+          "text": "Pipelines",
+          "type": "section"
+        }
+      ],
+      "externalLinks": [
+        {
+          "type": "item",
+          "icon": "launch",
+          "text": "MLflow",
+          "link": "https://mlflow.ducdh.com/"
+        },
+        {
+          "type": "item",
+          "icon": "launch",
+          "text": "Airflow",
+          "link": "https://airflow.ducdh.com/"
+        },
+        {
+          "type": "item",
+          "icon": "launch",
+          "text": "Metabase",
+          "link": "https://metabase.ducdh.com/"
+        },
+        {
+          "type": "item",
+          "icon": "launch",
+          "text": "OpenMetadata",
+          "link": "https://openmetadata.ducdh.com/"
+        },
+        {
+          "type": "item",
+          "icon": "launch",
+          "text": "Grafana",
+          "link": "https://grafana.ducdh.com/"
+        },
+        {
+          "type": "item",
+          "icon": "launch",
+          "text": "Jaeger",
+          "link": "https://jaeger.ducdh.com/"
+        }
+      ],
+      "documentationItems": [
+        {
+          "desc": "The Kubeflow website",
+          "link": "https://www.kubeflow.org/",
+          "text": "Kubeflow Website"
+        },
+        {
+          "desc": "Documentation for Kubeflow Pipelines",
+          "link": "https://www.kubeflow.org/docs/components/pipelines/",
+          "text": "Kubeflow Pipelines Documentation"
+        },
+        {
+          "desc": "Documentation for Kubeflow Notebooks",
+          "link": "https://www.kubeflow.org/docs/components/notebooks/",
+          "text": "Kubeflow Notebooks Documentation"
+        },
+        {
+          "desc": "Documentation for Kubeflow Trainer",
+          "link": "https://www.kubeflow.org/docs/components/training/",
+          "text": "Kubeflow Trainer Documentation"
+        },
+        {
+          "desc": "Documentation for Katib",
+          "link": "https://www.kubeflow.org/docs/components/katib/",
+          "text": "Katib Documentation"
+        }
+      ],
+      "quickLinks": [
+        {
+          "desc": "Kubeflow Notebooks",
+          "link": "/workspaces/",
+          "text": "Open Workspaces"
+        },
+        {
+          "desc": "Kubeflow Pipelines",
+          "link": "/pipeline/#/pipelines",
+          "text": "Upload a Pipeline"
+        },
+        {
+          "desc": "Pipelines",
+          "link": "/pipeline/#/runs",
+          "text": "View Pipeline Runs"
+        }
+      ]
+    }

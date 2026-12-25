@@ -35,7 +35,10 @@ streaming:                         # Kafka/Flink connector versions must match; 
   strimzi: "1.4.0"
   flink: "2.4.0"
   flink_operator: "1.16.1"
-  flink_connector_kafka: "5.1.0"
+  flink_connector_kafka: "5.1.0-2.3"
+  cp_schema_registry: "8.3.2"
+  cp_kafka_connect: "8.3.2"
+  kafka_ui: "1.5.0"                # ghcr.io/kafbat/kafka-ui
   debezium: "3.8.0.Final"
   clickhouse_kafka_connect: "1.7.0"
 ml:

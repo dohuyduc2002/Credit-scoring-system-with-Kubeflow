@@ -1,0 +1,82 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: credit-platform
+spec:
+  groups:
+    - name: credit-api
+      rules:
+        - alert: CreditApiAbsent
+          expr: absent(up{namespace="credit-serving", service="credit-api"} == 1)
+          for: 5m
+          labels: {severity: critical}
+          annotations:
+            summary: No healthy Credit API target.
+        - alert: CreditApiHighErrorRate
+          expr: |
+            sum(rate(credit_api_requests_total{status=~"5.."}[5m]))
+              / sum(rate(credit_api_requests_total[5m])) > 0.05
+          for: 10m
+          labels: {severity: critical}
+          annotations:
+            summary: More than 5% of Credit API requests fail.
+        - alert: CreditApiSlow
+          expr: |
+            histogram_quantile(0.95,
+              sum by (le, route) (rate(credit_api_request_seconds_bucket[5m]))) > 1
+          for: 15m
+          labels: {severity: warning}
+          annotations:
+            summary: "p95 latency of {{ $labels.route }} is above 1s."
+        - alert: PredictionLogWritesFailing
+          expr: increase(credit_api_prediction_log_failures_total[15m]) > 0
+          for: 5m
+          labels: {severity: warning}
+          annotations:
+            summary: Predictions are not reaching ops.prediction_log, so drift checks miss them.
+    - name: mcp-servers
+      rules:
+        - alert: McpServerDown
+          expr: up{namespace="credit-agents", service=~"credit-mcp|insights-mcp"} == 0
+          for: 5m
+          labels: {severity: critical}
+          annotations:
+            summary: "{{ $labels.service }} is not answering scrapes."
+        - alert: McpToolInternalErrors
+          expr: |
+            sum by (server, tool) (rate(mcp_tool_calls_total{outcome="internal_error"}[10m]))
+              / sum by (server, tool) (rate(mcp_tool_calls_total[10m])) > 0.05
+          for: 10m
+          labels: {severity: warning}
+          annotations:
+            summary: "{{ $labels.server }}/{{ $labels.tool }} fails more than 5% of calls."
+        - alert: McpToolSlow
+          expr: |
+            histogram_quantile(0.95,
+              sum by (le, server, tool) (rate(mcp_tool_duration_seconds_bucket[10m]))) > 5
+          for: 15m
+          labels: {severity: warning}
+          annotations:
+            summary: "p95 of {{ $labels.tool }} is above 5s."
+    - name: databases
+      rules:
+        - alert: ClickHouseDown
+          expr: absent(up{namespace="data-platform", service="clickhouse"} == 1)
+          for: 5m
+          labels: {severity: critical}
+          annotations:
+            summary: ClickHouse is not answering scrapes; dbt, Metabase and the publish task will fail.
+        - alert: ClickHouseDiskFilling
+          expr: |
+            ClickHouseAsyncMetrics_DiskAvailable{namespace="data-platform", disk="default"}
+              / ClickHouseAsyncMetrics_DiskTotal{namespace="data-platform", disk="default"} < 0.15
+          for: 15m
+          labels: {severity: warning}
+          annotations:
+            summary: Less than 15% of the ClickHouse volume is free.
+        - alert: AppPostgresDown
+          expr: kube_statefulset_status_replicas_ready{namespace="data-platform", statefulset="app-postgres"} < 1
+          for: 5m
+          labels: {severity: critical}
+          annotations:
+            summary: app-postgres has no ready pod; the Credit API and the agents depend on it.

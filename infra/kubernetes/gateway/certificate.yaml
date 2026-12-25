@@ -1,0 +1,44 @@
+# A private CA works on any cluster; import ca.crt from platform-ca on clients.
+# For public DNS, replace platform-ca with an ACME issuer.
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: platform-selfsigned
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: platform-ca
+  namespace: cert-manager
+spec:
+  isCA: true
+  commonName: credit-platform-ca
+  secretName: platform-ca
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  issuerRef:
+    kind: ClusterIssuer
+    name: platform-selfsigned
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: platform-ca
+spec:
+  ca:
+    secretName: platform-ca
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: platform-gateway-tls
+  namespace: platform-ingress
+spec:
+  secretName: platform-gateway-tls
+  dnsNames: ["*.ducdh.com"]
+  issuerRef:
+    kind: ClusterIssuer
+    name: platform-ca

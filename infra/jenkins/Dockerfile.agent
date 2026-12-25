@@ -1,0 +1,25 @@
+# CI toolbox the Jenkinsfile runs in. PostgreSQL with pgvector is the base because the test
+# suites start their own throwaway PostgreSQL, ClickHouse, Redis, Kafka (Java) and agentgateway
+# processes.
+#   docker build -f infra/jenkins/Dockerfile.agent \
+#     -t docker.io/microwave1005/credit-jenkins-agent:1.0.0 infra/jenkins
+FROM ghcr.io/astral-sh/uv:0.11.32 AS uv
+FROM docker:29.10.2-cli AS docker
+FROM docker/buildx-bin:0.39.1 AS buildx
+FROM aquasec/trivy:0.77.0 AS trivy
+FROM clickhouse/clickhouse-server:26.12.6.9 AS clickhouse
+
+FROM pgvector/pgvector:1.0.0-pg18
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl default-jre-headless git libgomp1 make redis-server \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=uv /uv /uvx /usr/local/bin/
+COPY --from=docker /usr/local/bin/docker /usr/local/bin/docker
+COPY --from=buildx /buildx /usr/local/lib/docker/cli-plugins/docker-buildx
+COPY --from=trivy /usr/local/bin/trivy /usr/local/bin/trivy
+COPY --from=clickhouse /usr/bin/clickhouse /usr/local/bin/clickhouse
+COPY install-tools.sh /usr/local/bin/install-tools
+RUN install-tools /usr/local/bin kubectl agentgateway \
+    && useradd --uid 1000 --create-home ci
+ENV UV_PYTHON=3.12
+USER 1000

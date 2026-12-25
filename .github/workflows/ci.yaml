@@ -1,0 +1,59 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        component: [data, orchestration, ml, features, streaming, agents, infra]
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          submodules: true
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.11.32"
+          python-version: "3.12"
+      - name: Install PostgreSQL with pgvector
+        if: matrix.component != 'infra'
+        run: sudo apt-get update && sudo apt-get install -y postgresql-16-pgvector redis-server
+      - name: Install manifest tools
+        run: |
+          infra/jenkins/install-tools.sh "$HOME/.local/bin" \
+            ${{ contains(fromJSON('["data", "orchestration", "features", "streaming"]'), matrix.component) && 'clickhouse' || '' }} \
+            ${{ matrix.component == 'agents' && 'agentgateway' || '' }}
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - run: make test-${{ matrix.component }}
+
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          submodules: true
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.11.32"
+          python-version: "3.12"
+      - uses: hashicorp/setup-terraform@v4.0.1
+        with:
+          terraform_version: "1.17.3"
+          terraform_wrapper: false
+      - run: make lint
+      - run: make dbt-parse
+      - run: make terraform-validate

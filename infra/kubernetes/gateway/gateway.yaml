@@ -1,0 +1,63 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: platform-gateway
+  namespace: platform-ingress
+spec:
+  gatewayClassName: istio
+  infrastructure:
+    parametersRef:
+      group: ""
+      kind: ConfigMap
+      name: platform-gateway-options
+  listeners:
+    - name: http
+      port: 80
+      protocol: HTTP
+      hostname: "*.ducdh.com"
+      allowedRoutes:
+        namespaces:
+          from: Same
+    - name: https
+      port: 443
+      protocol: HTTPS
+      hostname: "*.ducdh.com"
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - name: platform-gateway-tls
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values: [data-platform, openmetadata, mlflow, credit-serving, monitoring, istio-system]
+---
+# Keep the client address so the source allowlist in authorization.yaml works.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: platform-gateway-options
+  namespace: platform-ingress
+data:
+  service: |
+    spec:
+      externalTrafficPolicy: Local
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: https-redirect
+  namespace: platform-ingress
+spec:
+  parentRefs:
+    - name: platform-gateway
+      sectionName: http
+  rules:
+    - filters:
+        - type: RequestRedirect
+          requestRedirect:
+            scheme: https
+            statusCode: 301

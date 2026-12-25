@@ -1,0 +1,54 @@
+# Single-pod SeaweedFS (master, volume, filer, S3) replacing the archived MinIO.
+# Chart: seaweedfs/seaweedfs tag 4.59, k8s/charts/seaweedfs.
+fullnameOverride: seaweedfs
+
+global:
+  seaweedfs:
+    enableSecurity: false
+
+master:
+  enabled: false
+volume:
+  enabled: false
+filer:
+  enabled: false
+
+allInOne:
+  enabled: true
+  s3:
+    enabled: true
+    enableAuth: true
+    # Created by infra/install.sh; key `seaweedfs_s3_config`.
+    existingConfigSecret: seaweedfs-s3-config
+    createBuckets:
+      - name: credit-lake
+      - name: mlflow
+      - name: ate-snapshots
+    createBucketsHook:
+      resources:
+        requests: {cpu: 50m, memory: 64Mi}
+        limits: {cpu: 500m, memory: 256Mi}
+  data:
+    type: persistentVolumeClaim
+    size: 100Gi
+  affinity: ""
+  podSecurityContext:
+    enabled: true
+    runAsNonRoot: true
+    runAsUser: 1000
+    runAsGroup: 1000
+    fsGroup: 1000
+    seccompProfile:
+      type: RuntimeDefault
+  containerSecurityContext:
+    enabled: true
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop: [ALL]
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: "1"
+      memory: 2Gi

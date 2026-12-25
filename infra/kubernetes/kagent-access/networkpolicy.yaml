@@ -1,0 +1,33 @@
+# The kagent controller accepts unauthenticated calls, so only these reach it: the review service,
+# agent sandboxes (through the Substrate egress gateway), kagent's UI and Prometheus.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: kagent-controller
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: kagent
+      app.kubernetes.io/component: controller
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: credit-agents}
+          podSelector:
+            matchLabels: {app.kubernetes.io/part-of: credit-review}
+      ports:
+        - {protocol: TCP, port: 8083}
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: ate-system}
+        - podSelector:
+            matchLabels: {app.kubernetes.io/component: ui}
+      ports:
+        - {protocol: TCP, port: 8083}
+        - {protocol: TCP, port: 8444}
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: monitoring}
+      ports:
+        - {protocol: TCP, port: 8443}

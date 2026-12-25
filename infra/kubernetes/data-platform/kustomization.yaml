@@ -1,0 +1,51 @@
+# ClickHouse, the application PostgreSQL, Metabase and the shared endpoint settings. Airflow and SeaweedFS are
+# Helm releases (../../helm). Secrets are created by ../../install.sh.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: data-platform
+
+resources:
+  - app-postgres.yaml
+  - clickhouse.yaml
+  - metabase.yaml
+  - metabase-dashboard.yaml
+
+configMapGenerator:
+  - name: app-db-init
+    files:
+      - 10-databases.sh
+  - name: clickhouse-config
+    files:
+      - clickhouse/server.xml
+      - clickhouse/users.xml
+  - name: platform-env
+    literals:
+      - CLICKHOUSE_HOST=clickhouse.data-platform
+      - CLICKHOUSE_PORT=8123
+      - APP_DB_HOST=app-postgres.data-platform
+      - APP_DB_PORT=5432
+      - APP_DB_NAME=credit
+      - S3_ENDPOINT_URL=http://seaweedfs-all-in-one.data-platform:8333
+      - AWS_REGION=us-east-1
+      - LAKE_BUCKET=credit-lake
+      # Must match the agents ConfigMap: search refuses vectors written by another model.
+      - EMBEDDINGS_BACKEND=hashing
+      - METABASE_URL=http://metabase.data-platform:3000
+      - OPENMETADATA_HOST_PORT=http://openmetadata.openmetadata:8585/api
+      - AIRFLOW_API_URL=http://airflow-api-server.data-platform:8080
+      - AIRFLOW_API_USERNAME=admin
+      - MLFLOW_TRACKING_URI=http://mlflow.mlflow:5000
+      - KFP_ENDPOINT=http://ml-pipeline.kubeflow:8888
+      - KFP_NAMESPACE=kubeflow-user-example-com
+      - CREDIT_API_URL=http://credit-api.credit-serving:8000
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector.monitoring:4317
+      # Streaming services from ../streaming (Strimzi and the Flink operator name the REST ones).
+      - KAFKA_BOOTSTRAP_SERVERS=credit-kafka-kafka-bootstrap.kafka:9092
+      - SCHEMA_REGISTRY_URL=http://schema-registry.kafka:8081
+      - KAFKA_CONNECT_URL=http://credit-connect-connect-api.kafka:8083
+      - FLINK_REST_URL=http://bureau-merge-rest.flink:8081
+
+generatorOptions:
+  # Airflow (a Helm release) refers to platform-env by name.
+  disableNameSuffixHash: true
