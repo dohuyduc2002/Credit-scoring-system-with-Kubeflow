@@ -230,8 +230,8 @@ export DEX_USER_PASSWORD_HASH=...                   # see infra/kubeflow/README.
 infra/install.sh all                                # or single steps, e.g. infra/install.sh streaming
 ```
 
-kagent 1.1 needs Kubernetes feature gates that standard GKE does not offer; the
-[agent installation guide](infra/helm/kagent/README.md) lists them. Everything before the `agents` step works without them.
+kagent 1.1 needs Kubernetes feature gates that standard GKE does not offer, and nodes with cgroup v2; the
+[agent installation guide](infra/helm/kagent/README.md) lists the requirements. Everything before the `agents` step works without them.
 
 ### Component guides
 
@@ -245,7 +245,7 @@ Checked locally on 2026-12-25, on synthetic data:
 
 | What | Result |
 |---|---|
-| Test suites | 797 tests pass, against real ClickHouse, PostgreSQL, Redis, Kafka, Flink, agentgateway and Bifrost |
+| Test suites | 870 tests pass, against real ClickHouse, PostgreSQL, Redis, Kafka, Flink, agentgateway and Bifrost |
 | Whole chain (`make test-integration`) | data, training, promotion, features, scoring, a streamed change, a risk alert and an analyst's decision agree with each other |
 | Compose stack | batch, streaming and OpenMetadata services start from empty volumes; the data pipelines and the catalogue run finish. The catalogue was run with streaming off, so its Kafka, Kafka Connect and Flink steps were skipped |
 | Analytics agent | five questions went from API to published Metabase dashboard through agentgateway, Bifrost, `semantic-mcp` and ClickHouse, with a scripted model behind the real API format. It fell back to the second model when the first was down, and kept an approved analysis through a Metabase outage and a restart |
@@ -253,10 +253,26 @@ Checked locally on 2026-12-25, on synthetic data:
 | Streaming | after 500 random changes the merged table has the row count of a direct join (11,127), and the features of all 848 applicants equal a recomputation from the source; one change took 8 seconds to reach ClickHouse |
 | Model | logistic regression won; ROC-AUC 0.839 on the test split of the synthetic data |
 
-Not yet run: any Kubernetes cluster, the installer against one, Kubeflow Pipelines and KServe controllers, kagent, a real
-language model (every agent run used a scripted one, so prompt quality is untested), and the Jenkins and GitHub Actions jobs. The Kubernetes manifests are
-checked against their schemas and the Terraform with `terraform validate` only. The Kafka Connect image was tested with its
-plugins on Apache's Kafka image instead of Strimzi's.
+### On a Kubernetes cluster
+
+`infra/install.sh` steps were run on a single-node [kind](https://kind.sigs.k8s.io/) cluster with Kubernetes 1.36 and
+NetworkPolicies enforced, with small resource requests to fit one machine. The trial found defects that the tests had
+not, now fixed and covered by tests.
+
+| What | Result |
+|---|---|
+| Installer | the namespaces, KEDA, secrets, storage, databases, model router, MLflow, features, Strimzi, Flink and Airflow steps completed. `agents` ran before Airflow was installed and stopped where it needs it; the rest of that step was applied by hand. cert-manager, Istio, Knative and KServe came from the pinned Kubeflow manifests |
+| Batch and context | the pipeline, run as one Job, passed `dbt build` with 72 checks and no errors |
+| Model | trained and promoted through MLflow, served by KServe, and `credit-api` scored an applicant with features from Feast |
+| Analytics agent | six questions went to published Metabase dashboards, with a scripted model behind Bifrost |
+| Streaming | on one Kafka broker, the 3,344 rows of the merged table matched the source database after a replay |
+| Airflow | the six DAGs load without import errors; no DAG run was done on the cluster |
+| kagent | control plane, custom resources and the three specialists' tool discovery work; **no agent turn ran** (see below) |
+
+Not yet run: a multi-node or managed cluster, OpenMetadata and monitoring on a cluster, Kubeflow Pipelines and the rest
+of Kubeflow, the self-hosted model, a real language model (every agent run used a scripted one, so prompt quality is
+untested), and the Jenkins and GitHub Actions jobs. kagent's sandbox needs worker nodes with cgroup v2; the test machine
+had cgroup v1. The Terraform is checked with `terraform validate` only.
 
 ## Known limits
 

@@ -8,6 +8,8 @@ repository root, or use `infra/install.sh agents`, which does all of this in ord
 
 - Kubernetes with the `ClusterTrustBundle`, `ClusterTrustBundleProjection` and `PodCertificateRequest`
   feature gates and the `certificates.k8s.io/v1beta1` API.
+- Worker nodes with cgroup v2. On cgroup v1 the agent sandbox's worker pods restart in a loop, and agents
+  never become ready.
 - Namespaces from `infra/kubernetes/namespaces`, the platform PostgreSQL, S3 store (bucket `ate-snapshots`),
   OpenTelemetry collector and the `credit-llm` InferenceService.
 - A checkout of substrate v1.1.0 for its CA tooling.
