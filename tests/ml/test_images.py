@@ -31,7 +31,7 @@ def test_predictor_unpickles_with_the_versions_that_trained_the_model():
         assert training[name] == serving[name], name
 
 
-@pytest.mark.parametrize("component", ["ml", "serving", "inference"])
+@pytest.mark.parametrize("component", ["ml", "serving", "inference", "features"])
 def test_dockerfile_copies_existing_files_and_runs_as_non_root(component):
     text = (ROOT / f"ai_platform/{component}/Dockerfile").read_text()
     for sources in re.findall(r"^COPY (?!--from)(.+) \S+$", text, re.MULTILINE):

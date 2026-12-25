@@ -62,3 +62,5 @@ class FeatureResponse(BaseModel):
     sk_id_curr: int
     event_timestamp: str
     features: dict[str, float | str | None]
+    # Where the six bureau features came from; "stream" means newer than the batch row.
+    bureau_source: Literal["batch", "stream"]

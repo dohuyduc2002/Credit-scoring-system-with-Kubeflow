@@ -1,4 +1,4 @@
-# Secrets (created by infra/install.sh): warehouse-credentials (WAREHOUSE_USER, WAREHOUSE_PASSWORD).
+# Secrets (created by infra/install.sh): app-db-credentials (APP_DB_USER, APP_DB_PASSWORD).
 # Namespaces are set per resource: one NetworkPolicy belongs to istio-system.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization

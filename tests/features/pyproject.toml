@@ -1,0 +1,32 @@
+# Test environment for tests/features: the feature store and the Credit API, plus pytest.
+# From the repository root: uv run --project tests/features --locked pytest tests/features
+[project]
+name = "credit-features-tests"
+version = "0.1.0"
+requires-python = "==3.12.*"
+dependencies = [
+    "fastapi==0.168.4",
+    "feast[clickhouse,postgres,redis]==0.69.0",
+    "httpx>=0.29",
+    "numpy>=2.5,<2.6",
+    "opentelemetry-exporter-otlp-proto-grpc==1.46.2",
+    "opentelemetry-instrumentation-fastapi==0.67b2",
+    "opentelemetry-instrumentation-httpx==0.67b2",
+    "opentelemetry-sdk==1.46.2",
+    "pandas==2.3.3",
+    "prometheus-client>=0.23",
+    "psycopg[binary,pool]>=3.3",
+    "pydantic>=2.14",
+    "pytest>=8",
+    "pyyaml>=6",
+    "uvicorn>=0.58",
+]
+
+[tool.uv]
+package = false
+constraint-dependencies = ["protobuf==6.33.6", "python-dateutil==2.9.0.post0"]
+
+[tool.ruff]
+src = ["../.."]
+line-length = 100
+target-version = "py312"

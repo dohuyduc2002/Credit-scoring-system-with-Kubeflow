@@ -1,0 +1,87 @@
+# Who may talk to the feature store. A pushed value changes model inputs, so feast-push admits
+# the feature writer only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: feast-redis
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: feast-redis}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: feast-server}
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: feast-push}
+        # Airflow task pods run materialize.
+        - podSelector:
+            matchLabels: {tier: airflow}
+      ports:
+        - {protocol: TCP, port: 6379}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: feast-server
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: feast-server}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: credit-serving}
+          podSelector:
+            matchLabels: {app: credit-api}
+      ports:
+        - {protocol: TCP, port: 6566}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    - to:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: feast-redis}
+      ports:
+        - {protocol: TCP, port: 6379}
+    - to:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: app-postgres}
+      ports:
+        - {protocol: TCP, port: 5432}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: feast-push
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: feast-push}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: feature-writer}
+      ports:
+        - {protocol: TCP, port: 6566}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    - to:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: feast-redis}
+      ports:
+        - {protocol: TCP, port: 6379}
+    - to:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: app-postgres}
+      ports:
+        - {protocol: TCP, port: 5432}

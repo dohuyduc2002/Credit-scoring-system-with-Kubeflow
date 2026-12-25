@@ -9,14 +9,13 @@ from contextlib import asynccontextmanager
 from typing import Annotated
 
 import httpx
-import psycopg
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Path, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
-from psycopg_pool import PoolTimeout
 
 from ai_platform.inference.config import MODEL_NAME, Settings
+from ai_platform.inference.features import FeatureClient, FeatureStoreUnavailable
 from ai_platform.inference.schemas import (
     ByIdRequest,
     FeatureResponse,
@@ -25,7 +24,7 @@ from ai_platform.inference.schemas import (
     PredictionResponse,
 )
 from ai_platform.inference.scorer import Scorer, ScorerError, ScorerUnavailable
-from ai_platform.inference.store import Store
+from ai_platform.inference.store import PredictionLog
 from ai_platform.inference.telemetry import Metrics, setup_tracing
 from ai_platform.ml.contract import load_contract
 
@@ -38,22 +37,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     metrics = Metrics()
     client = httpx.AsyncClient(base_url=settings.scorer_url, timeout=settings.scorer_timeout)
     scorer = Scorer(client, settings.scorer_model, contract, settings.scorer_retries)
-    store = Store(settings.warehouse_dsn, settings.db_timeout, contract)
+    feature_http = httpx.AsyncClient(
+        base_url=settings.feature_url, timeout=settings.feature_timeout
+    )
+    feature_store = FeatureClient(feature_http, contract)
+    prediction_log = PredictionLog(settings.app_db_dsn, settings.db_timeout)
     provider = None
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
-        # Do not block start-up on the database; readiness reports it instead.
-        await store.pool.open(wait=False)
+        # Do not block start-up on the database: only prediction logging needs it.
+        await prediction_log.pool.open(wait=False)
         yield
-        await store.pool.close()
+        await prediction_log.pool.close()
         await client.aclose()
+        await feature_http.aclose()
         if provider:
             provider.shutdown()
 
     app = FastAPI(title="Credit API", lifespan=lifespan)
     if settings.otlp_endpoint:
-        provider = setup_tracing(app, client, settings.otlp_endpoint)
+        provider = setup_tracing(app, [client, feature_http], settings.otlp_endpoint)
 
     @app.middleware("http")
     async def record(request: Request, call_next):
@@ -82,8 +86,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return handler
 
     app.add_exception_handler(ScorerUnavailable, unavailable("scoring service unavailable"))
-    app.add_exception_handler(psycopg.OperationalError, unavailable("feature store unavailable"))
-    app.add_exception_handler(PoolTimeout, unavailable("feature store unavailable"))
+    app.add_exception_handler(FeatureStoreUnavailable, unavailable("feature store unavailable"))
 
     @app.exception_handler(ScorerError)
     async def bad_gateway(_: Request, error: ScorerError):
@@ -92,7 +95,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     async def write_log(rows: list[dict]) -> None:
         try:
-            await store.log(rows)
+            await prediction_log.write(rows)
         except Exception:  # logging must never affect a decision already returned
             metrics.log_failures.inc(len(rows))
             log.exception("could not write %d prediction log rows", len(rows))
@@ -118,7 +121,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return PredictionResponse(predictions=predictions)
 
     async def lookup(sk_id_curr: int):
-        found = await store.features(sk_id_curr)
+        found = await feature_store.get(sk_id_curr)
         if found is None:
             raise HTTPException(404, "unknown applicant")
         return found
@@ -131,14 +134,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/v1/predictions/by-id")
     async def predictions_by_id(body: ByIdRequest, background: BackgroundTasks):
-        _, row = await lookup(body.sk_id_curr)
-        return await predict([body.sk_id_curr], [row], background)
+        found = await lookup(body.sk_id_curr)
+        return await predict([body.sk_id_curr], [found.values], background)
 
     @app.get("/v1/features/{sk_id_curr}")
     async def features(sk_id_curr: Annotated[int, Path(gt=0, lt=2**63)]) -> FeatureResponse:
-        event_timestamp, row = await lookup(sk_id_curr)
+        found = await lookup(sk_id_curr)
         return FeatureResponse(
-            sk_id_curr=sk_id_curr, event_timestamp=event_timestamp.isoformat(), features=row
+            sk_id_curr=sk_id_curr,
+            event_timestamp=found.event_timestamp.isoformat(),
+            features=found.values,
+            bureau_source=found.bureau_source,
         )
 
     @app.get("/healthz")
@@ -148,11 +154,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/readyz")
     async def readyz():
         checks = {}
-        for name, check in (("database", store.ping), ("scorer", scorer.ready)):
+        # The database is not listed: a logging outage must not take the API out of service.
+        for name, check in (("features", feature_store.ready), ("scorer", scorer.ready)):
             try:
                 await check()
                 checks[name] = "ok"
-            except (psycopg.Error, ScorerUnavailable) as error:
+            except (FeatureStoreUnavailable, ScorerUnavailable) as error:
                 log.warning("readiness %s: %s", name, error)
                 checks[name] = "unavailable"
         ready = all(value == "ok" for value in checks.values())

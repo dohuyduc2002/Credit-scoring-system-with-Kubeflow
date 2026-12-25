@@ -4,9 +4,10 @@ metadata:
   name: credit-api
   namespace: credit-serving
 data:
-  WAREHOUSE_HOST: warehouse-postgres.data-platform
-  WAREHOUSE_PORT: "5432"
-  WAREHOUSE_DB: credit
+  APP_DB_HOST: app-postgres.data-platform
+  APP_DB_PORT: "5432"
+  APP_DB_NAME: credit
+  FEAST_SERVER_URL: http://feast-server.data-platform:6566
   SCORER_URL: http://credit-scorer.credit-serving.svc.cluster.local
   OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector.monitoring:4317
 ---
@@ -42,7 +43,7 @@ spec:
             - {name: http, containerPort: 8000}
           envFrom:
             - configMapRef: {name: credit-api}
-            - secretRef: {name: warehouse-credentials}
+            - secretRef: {name: app-db-credentials}
           resources:
             requests: {cpu: 100m, memory: 256Mi}
             limits: {cpu: "1", memory: 512Mi}

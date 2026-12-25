@@ -1,0 +1,90 @@
+# Feast online store. Persistence: append-only file, fsynced every second, on a disk. The batch
+# view can be rebuilt with materialize, but pushed stream values cannot once Kafka offsets are
+# committed. One replica: a restart makes by-id predictions answer 503 until it is back.
+apiVersion: v1
+kind: Service
+metadata:
+  name: feast-redis
+spec:
+  selector:
+    app.kubernetes.io/name: feast-redis
+  ports:
+    - {name: redis, port: 6379, targetPort: redis}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: feast-redis
+spec:
+  serviceName: feast-redis
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: feast-redis
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: feast-redis
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: redis
+          image: redis:8.8
+          # The password goes to the server on stdin, so it is not in the process list.
+          command: [sh, -c]
+          args:
+            - >-
+              printf 'requirepass %s\n' "$REDIS_PASSWORD" |
+              exec redis-server - --dir /data --appendonly yes --appendfsync everysec
+              --maxmemory 1500mb --maxmemory-policy noeviction
+          ports:
+            - {name: redis, containerPort: 6379}
+          env:
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: feast-redis-credentials, key: REDIS_PASSWORD}
+            # Read by redis-cli in the probes.
+            - name: REDISCLI_AUTH
+              valueFrom:
+                secretKeyRef: {name: feast-redis-credentials, key: REDIS_PASSWORD}
+          resources:
+            requests: {cpu: 100m, memory: 1Gi}
+            limits: {cpu: "1", memory: 3Gi}
+          startupProbe:
+            exec:
+              command: [sh, -c, "redis-cli ping | grep -qx PONG"]
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            exec:
+              command: [sh, -c, "redis-cli ping | grep -qx PONG"]
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket: {port: redis}
+            periodSeconds: 20
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: 10Gi

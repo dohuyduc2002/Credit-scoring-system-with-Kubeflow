@@ -1,0 +1,22 @@
+[project]
+name = "credit-features"
+version = "0.1.0"
+description = "Feast repository, materialisation and feature server of the credit platform"
+requires-python = "==3.12.*"
+dependencies = [
+    "feast[clickhouse,postgres,redis]==0.69.0",
+    "numpy>=2.5,<2.6",
+    "pandas==2.3.3",
+    "pyyaml>=6",
+    "uvicorn>=0.58",
+]
+
+[tool.uv]
+package = false
+# Same versions as tests/features and the other images.
+constraint-dependencies = ["protobuf==6.33.6", "python-dateutil==2.9.0.post0"]
+
+[tool.ruff]
+src = ["../.."]
+line-length = 100
+target-version = "py312"

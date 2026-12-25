@@ -1,4 +1,5 @@
-"""Synthetic snapshot, one real (small) training run, and a throwaway PostgreSQL."""
+"""Synthetic snapshot, one real (small) training run, a throwaway PostgreSQL and a stub feature
+server (tests/features runs the real one)."""
 
 from __future__ import annotations
 
@@ -11,8 +12,10 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from datetime import UTC, datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import httpx
@@ -167,20 +170,20 @@ def predictor(trained):
 
 
 @pytest.fixture(scope="session")
-def warehouse():
-    """``WAREHOUSE_*`` environment for a database with the ops DDL and the feature table.
+def app_db():
+    """``APP_DB_*`` environment for a database with the application DDL.
 
-    Uses the server named by WAREHOUSE_HOST if set (CI service container); otherwise starts
+    Uses the server named by APP_DB_HOST if set (CI service container); otherwise starts
     a private one from the local PostgreSQL binaries.
     """
     import psycopg
 
     stop = None
-    before = {k: v for k, v in os.environ.items() if k.startswith("WAREHOUSE_")}
-    if "WAREHOUSE_HOST" not in os.environ:
+    before = {k: v for k, v in os.environ.items() if k.startswith("APP_DB_")}
+    if "APP_DB_HOST" not in os.environ:
         bindirs = sorted(Path("/usr/lib/postgresql").glob("*/bin"))
         pg_ctl = shutil.which("pg_ctl") or (str(bindirs[-1] / "pg_ctl") if bindirs else None)
-        assert pg_ctl, "set WAREHOUSE_HOST or install PostgreSQL"
+        assert pg_ctl, "set APP_DB_HOST or install PostgreSQL"
         base = Path(tempfile.mkdtemp(prefix="credit-pg-"))
         run_as = []
         if getpass.getuser() == "root":
@@ -200,43 +203,86 @@ def warehouse():
             capture_output=True,
         )
         os.environ.update(
-            WAREHOUSE_HOST="127.0.0.1",
-            WAREHOUSE_PORT=str(port),
-            WAREHOUSE_USER="postgres",
-            WAREHOUSE_PASSWORD="",
-            WAREHOUSE_DB="postgres",
+            APP_DB_HOST="127.0.0.1",
+            APP_DB_PORT=str(port),
+            APP_DB_USER="postgres",
+            APP_DB_PASSWORD="",
+            APP_DB_NAME="postgres",
         )
 
         def stop():
             subprocess.run([*control, "-m", "immediate", "stop"], check=False, capture_output=True)
             shutil.rmtree(base, ignore_errors=True)
 
-    contract = load_contract()
-    from ai_platform.ml.monitoring import warehouse_dsn
+    from ai_platform.ml.monitoring import app_db_dsn
 
-    sql_dir = ROOT / "data_platform/ingestion/sql"
-    columns = ", ".join(f"{c.name} {c.type}" for c in contract.columns)
-    with psycopg.connect(warehouse_dsn(), autocommit=True) as connection:
-        for name in ("001_schemas.sql", "003_ops.sql"):
-            connection.execute((sql_dir / name).read_text())
-        connection.execute(f"DROP TABLE IF EXISTS {contract.table}")
-        connection.execute(f"CREATE TABLE {contract.table} ({columns}, PRIMARY KEY (sk_id_curr))")
-        rows = synthetic_frame(50, seed=7)
-        rows = rows[[c.name for c in contract.columns]].astype(object)
-        rows = rows.where(rows.notna(), None)
-        with connection.cursor() as cursor:
-            cursor.executemany(
-                f"INSERT INTO {contract.table} VALUES ({', '.join(['%s'] * rows.shape[1])})",
-                list(rows.itertuples(index=False, name=None)),
-            )
+    with psycopg.connect(app_db_dsn(), autocommit=True) as connection:
+        for path in sorted((ROOT / "data_platform/ingestion/sql/app_db").glob("*.sql")):
+            connection.execute(path.read_text())
     try:
-        yield warehouse_dsn()
+        yield app_db_dsn()
     finally:
         if stop:
             stop()
-            for key in [k for k in os.environ if k.startswith("WAREHOUSE_")]:
+            for key in [k for k in os.environ if k.startswith("APP_DB_")]:
                 del os.environ[key]
             os.environ.update(before)
+
+
+def feature_document(applicant: int, row: dict | None) -> dict:
+    """What /get-online-features answers for an applicant without pushed values."""
+    from ai_platform.features import names
+
+    contract = load_contract()
+    never, batch_at = "1970-01-01T00:00:00Z", "2025-01-01T00:00:00Z"
+    columns = {contract.key: (applicant, never)}
+    for name in contract.features:
+        columns[f"{names.BATCH_VIEW}__{name}"] = (row and row[name], batch_at if row else never)
+    for name in names.BUREAU_FEATURES:
+        columns[f"{names.STREAM_VIEW}__{name}"] = (None, never)
+    return {
+        "metadata": {"feature_names": list(columns)},
+        "results": [
+            {"values": [value], "event_timestamps": [stamp], "statuses": ["PRESENT"]}
+            for value, stamp in columns.values()
+        ],
+    }
+
+
+@pytest.fixture(scope="session")
+def feature_server():
+    frame = synthetic_frame(50, seed=7).astype(object)
+    frame = frame.where(frame.notna(), None)
+    contract = load_contract()
+    rows = {
+        int(record[contract.key]): {name: record[name] for name in contract.features}
+        for record in frame.to_dict("records")
+    }
+
+    class Handler(BaseHTTPRequestHandler):
+        def reply(self, body: dict) -> None:
+            payload = json.dumps(body).encode()
+            self.send_response(200)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def do_GET(self) -> None:
+            self.reply({})
+
+        def do_POST(self) -> None:
+            body = json.loads(self.rfile.read(int(self.headers["content-length"])))
+            applicant = body["entities"][contract.key][0]
+            self.reply(feature_document(applicant, rows.get(applicant)))
+
+        def log_message(self, *args) -> None:
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_port}"
+    server.shutdown()
 
 
 @pytest.fixture

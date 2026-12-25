@@ -1,0 +1,149 @@
+# feast-server answers the Credit API's online reads; feast-push accepts the feature writer's
+# pushes. Neither exposes the other's routes. One push replica keeps writes per key in order.
+apiVersion: v1
+kind: Service
+metadata:
+  name: feast-server
+spec:
+  selector:
+    app.kubernetes.io/name: feast-server
+  ports:
+    - {name: http, port: 6566, targetPort: http}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: feast-server
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: feast-server
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: feast-server
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: server
+          image: docker.io/microwave1005/credit-features
+          args: [serve, --role, read]
+          ports:
+            - {name: http, containerPort: 6566}
+          env:
+            - {name: APP_DB_HOST, value: app-postgres.data-platform}
+            - {name: APP_DB_PORT, value: "5432"}
+            - {name: APP_DB_NAME, value: credit}
+          envFrom:
+            - secretRef: {name: app-db-credentials}
+            - secretRef: {name: feast-redis-credentials}
+          resources:
+            requests: {cpu: 100m, memory: 512Mi}
+            limits: {cpu: "1", memory: 1Gi}
+          startupProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            tcpSocket: {port: http}
+            periodSeconds: 20
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: feast-server
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: feast-server
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: feast-push
+spec:
+  selector:
+    app.kubernetes.io/name: feast-push
+  ports:
+    - {name: http, port: 6566, targetPort: http}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: feast-push
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: feast-push
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: feast-push
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: server
+          image: docker.io/microwave1005/credit-features
+          args: [serve, --role, push]
+          ports:
+            - {name: http, containerPort: 6566}
+          env:
+            - {name: APP_DB_HOST, value: app-postgres.data-platform}
+            - {name: APP_DB_PORT, value: "5432"}
+            - {name: APP_DB_NAME, value: credit}
+          envFrom:
+            - secretRef: {name: app-db-credentials}
+            - secretRef: {name: feast-redis-credentials}
+          resources:
+            requests: {cpu: 100m, memory: 512Mi}
+            limits: {cpu: "1", memory: 1Gi}
+          startupProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            tcpSocket: {port: http}
+            periodSeconds: 20
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {}

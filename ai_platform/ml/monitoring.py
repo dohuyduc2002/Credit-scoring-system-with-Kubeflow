@@ -30,13 +30,13 @@ from ai_platform.ml.tracking import CHAMPION, MODEL_NAME, NOT_FOUND
 log = logging.getLogger(__name__)
 
 
-def warehouse_dsn() -> str:
+def app_db_dsn() -> str:
     return psycopg.conninfo.make_conninfo(
-        host=os.environ["WAREHOUSE_HOST"],
-        port=os.getenv("WAREHOUSE_PORT", "5432"),
-        user=os.environ["WAREHOUSE_USER"],
-        password=os.environ["WAREHOUSE_PASSWORD"],
-        dbname=os.getenv("WAREHOUSE_DB", "credit"),
+        host=os.environ["APP_DB_HOST"],
+        port=os.getenv("APP_DB_PORT", "5432"),
+        user=os.environ["APP_DB_USER"],
+        password=os.environ["APP_DB_PASSWORD"],
+        dbname=os.getenv("APP_DB_NAME", "credit"),
         client_encoding="utf8",
     )
 
@@ -78,7 +78,7 @@ def run(
             raise
         log.warning("no champion model yet; nothing to compare with")
         return _summary(None, 0)
-    with psycopg.connect(warehouse_dsn()) as connection:
+    with psycopg.connect(app_db_dsn()) as connection:
         rows = connection.execute(
             "SELECT features FROM ops.prediction_log "
             "WHERE model_version = %s AND created_at >= %s AND created_at < %s",

@@ -30,7 +30,8 @@ spec:
         - namespaceSelector:
             matchLabels: {kubernetes.io/metadata.name: data-platform}
       ports:
-        - {protocol: TCP, port: 5432}
+        - {protocol: TCP, port: 5432}  # prediction log
+        - {protocol: TCP, port: 6566}  # feast-server
     # The scorer is reached through Knative's cluster-local gateway or activator.
     - to:
         - namespaceSelector:
@@ -93,12 +94,9 @@ spec:
             matchLabels: {kubernetes.io/metadata.name: istio-system}
         - namespaceSelector:
             matchLabels: {kubernetes.io/metadata.name: monitoring}
+        # The only caller of the model: authentication and limits are enforced there.
         - namespaceSelector:
-            matchLabels: {kubernetes.io/metadata.name: credit-agents}
-        - namespaceSelector:
-            matchLabels: {kubernetes.io/metadata.name: kagent}
-        - namespaceSelector:
-            matchLabels: {kubernetes.io/metadata.name: ate-system}
+            matchLabels: {kubernetes.io/metadata.name: agent-gateway}
   egress:
     - to:
         - namespaceSelector:
@@ -126,10 +124,6 @@ spec:
         - namespaceSelector:
             matchLabels: {kubernetes.io/metadata.name: credit-serving}
         - namespaceSelector:
-            matchLabels: {kubernetes.io/metadata.name: credit-agents}
-        - namespaceSelector:
-            matchLabels: {kubernetes.io/metadata.name: kagent}
-        - namespaceSelector:
-            matchLabels: {kubernetes.io/metadata.name: ate-system}
+            matchLabels: {kubernetes.io/metadata.name: agent-gateway}
       ports:
         - {protocol: TCP, port: 8080}

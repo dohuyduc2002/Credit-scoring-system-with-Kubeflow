@@ -24,11 +24,11 @@ def test_psi_is_zero_for_equal_shares_and_grows_with_shift(synthetic):
     assert drifted == {"amt_income_total", "code_gender", "ext_source_2"}
 
 
-def log_predictions(warehouse, rows, version, when):
+def log_predictions(app_db, rows, version, when):
     contract = load_contract()
     records = contract.frame(rows).astype(object)
     records = records.where(records.notna(), None).to_dict("records")
-    with psycopg.connect(warehouse) as connection, connection.cursor() as cursor:
+    with psycopg.connect(app_db) as connection, connection.cursor() as cursor:
         cursor.executemany(
             "INSERT INTO ops.prediction_log (request_id, model_name, model_version, probability, "
             "decision, features, created_at) VALUES (gen_random_uuid(), 'credit-underwriting', "
@@ -38,12 +38,12 @@ def log_predictions(warehouse, rows, version, when):
 
 
 def test_drift_job_reads_the_log_and_writes_a_report(
-    warehouse, trained, tracking_uri, synthetic, tmp_path, capsys
+    app_db, trained, tracking_uri, synthetic, tmp_path, capsys
 ):
     base = datetime(2030, 1, 1, tzinfo=UTC)
     version = trained["model_version"]
-    log_predictions(warehouse, synthetic(1000, 11), version, base)
-    log_predictions(warehouse, synthetic(1000, 12, shift=1.0), version, base + timedelta(days=1))
+    log_predictions(app_db, synthetic(1000, 11), version, base)
+    log_predictions(app_db, synthetic(1000, 12, shift=1.0), version, base + timedelta(days=1))
 
     def run(day, *extra):
         start = base + timedelta(days=day)
@@ -65,7 +65,7 @@ def test_drift_job_reads_the_log_and_writes_a_report(
     empty = run(5)
     assert empty["drifted"] is False and empty["report_id"] is None
 
-    with psycopg.connect(warehouse) as connection:
+    with psycopg.connect(app_db) as connection:
         rows = connection.execute(
             "SELECT feature, drifted FROM ops.drift_reports WHERE report_id = %s",
             (moved["report_id"],),

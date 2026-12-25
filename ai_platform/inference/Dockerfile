@@ -14,6 +14,7 @@ COPY --from=build /opt/venv /opt/venv
 WORKDIR /app
 COPY ai_platform/__init__.py ai_platform/
 COPY ai_platform/ml/__init__.py ai_platform/ml/contract.py ai_platform/ml/
+COPY ai_platform/features/__init__.py ai_platform/features/names.py ai_platform/features/
 COPY ai_platform/inference/ ai_platform/inference/
 COPY data_platform/contracts/gold_feat_applicant_credit.yml data_platform/contracts/
 ENV PATH=/opt/venv/bin:$PATH PYTHONPATH=/app PYTHONUNBUFFERED=1 MLFLOW_DISABLE_TELEMETRY=true

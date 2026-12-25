@@ -35,11 +35,12 @@ class Metrics:
         )
 
 
-def setup_tracing(app: FastAPI, client: httpx.AsyncClient, endpoint: str) -> TracerProvider:
+def setup_tracing(app: FastAPI, clients: list[httpx.AsyncClient], endpoint: str) -> TracerProvider:
     provider = TracerProvider(resource=Resource.create({SERVICE_NAME: "credit-api"}))
     provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(endpoint=endpoint)))
     FastAPIInstrumentor.instrument_app(
         app, tracer_provider=provider, excluded_urls="healthz,readyz,metrics"
     )
-    HTTPXClientInstrumentor().instrument_client(client, tracer_provider=provider)
+    for client in clients:
+        HTTPXClientInstrumentor().instrument_client(client, tracer_provider=provider)
     return provider
