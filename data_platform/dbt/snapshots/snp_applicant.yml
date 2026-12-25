@@ -3,7 +3,9 @@ snapshots:
     description: History of applicant attributes; a new version appears when a later batch changes one.
     relation: ref('applications')
     config:
-      schema: silver
+      schema: snapshots
+      engine: MergeTree()
+      order_by: [sk_id_curr, dbt_valid_from]
       unique_key: sk_id_curr
       strategy: check
       updated_at: _ingested_at

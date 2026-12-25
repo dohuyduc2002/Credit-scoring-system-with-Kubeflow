@@ -1,4 +1,4 @@
-"""CLI: python -m data_platform.ingestion <init|load|prepare-kaggle|export-snapshot|...>"""
+"""CLI: python -m data_platform.ingestion <init|load|prepare-kaggle|publish-metrics|...>"""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from data_platform import db
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="python -m data_platform.ingestion")
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("init", help="create warehouse schemas and tables")
+    commands.add_parser("init", help="create ClickHouse and Postgres databases and tables")
     load = commands.add_parser("load", help="load a landing batch into bronze")
     load.add_argument("--source", required=True, help="directory or s3://bucket/landing/<batch>")
     load.add_argument("--batch-id", required=True)
@@ -22,12 +22,14 @@ def main(argv: list[str] | None = None) -> None:
     export = commands.add_parser("export-snapshot", help="write a training snapshot")
     export.add_argument("--dest", help="directory or s3:// prefix (default: lake bucket)")
     commands.add_parser("publish-metrics", help="MetricFlow queries -> gold.metric_daily")
+    commands.add_parser("publish-serving", help="copy gold.metric_daily to Postgres serving")
     args = parser.parse_args(argv)
 
     # Imports are local so that loading does not require dbt or MetricFlow to be importable.
     if args.command == "init":
-        with db.connect() as conn:
-            db.apply_ddl(conn)
+        with db.app_connect() as conn:
+            db.apply_app_ddl(conn)
+        db.apply_clickhouse_ddl(db.clickhouse())
         result: object = {"status": "ok"}
     elif args.command == "load":
         from .load import load as load_batch
@@ -41,6 +43,10 @@ def main(argv: list[str] | None = None) -> None:
         from .snapshot import export_snapshot
 
         result = export_snapshot(args.dest)
+    elif args.command == "publish-serving":
+        from .serving import publish_serving
+
+        result = publish_serving()
     else:
         from .metrics import publish_metrics
 

@@ -89,7 +89,7 @@ def test_invalid_rates_are_rejected():
 
 
 def test_bronze_ddl_file_matches_the_schema():
-    assert (SQL_DIR / "002_bronze.sql").read_text() == bronze_ddl()
+    assert (SQL_DIR / "clickhouse" / "002_bronze.sql").read_text() == bronze_ddl()
     assert len(TABLES["applications"]) == 123  # 122 Kaggle columns + application_date
 
 

@@ -2,11 +2,18 @@ credit_platform:
   target: warehouse
   outputs:
     warehouse:
-      type: postgres
-      host: "{{ env_var('WAREHOUSE_HOST', 'localhost') }}"
-      port: "{{ env_var('WAREHOUSE_PORT', '5432') | as_number }}"
-      user: "{{ env_var('WAREHOUSE_USER', 'postgres') }}"
-      password: "{{ env_var('WAREHOUSE_PASSWORD', '') }}"
-      dbname: "{{ env_var('WAREHOUSE_DB', 'credit') }}"
+      type: clickhouse
+      driver: http
+      host: "{{ env_var('CLICKHOUSE_HOST', 'localhost') }}"
+      port: "{{ env_var('CLICKHOUSE_PORT', '8123') | as_number }}"
+      user: "{{ env_var('CLICKHOUSE_USER', 'default') }}"
+      password: "{{ env_var('CLICKHOUSE_PASSWORD', '') }}"
       schema: silver
       threads: 4
+      # Applied to every dbt and MetricFlow session.
+      custom_settings:
+        # An unmatched join must give NULL, never 0 or ''.
+        join_use_nulls: 1
+        session_timezone: UTC
+        # Otherwise date truncation of a Date32 (MetricFlow's time grains) clamps to 1970.
+        enable_extended_results_for_datetime_functions: 1

@@ -1,4 +1,4 @@
-select 'bureau' as fact, sk_id_bureau::text as id
+select 'bureau' as fact, toString(sk_id_bureau) as id
 from {{ ref('fct_bureau_credits') }}
 where days_credit > 0
 union all

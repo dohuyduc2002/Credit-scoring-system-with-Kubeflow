@@ -3,8 +3,10 @@ with ordered as (
         sk_id_curr,
         valid_from,
         valid_to,
-        is_current,
-        lead(valid_from) over (partition by sk_id_curr order by valid_from) as next_from
+        leadInFrame(toNullable(valid_from)) over (
+            partition by sk_id_curr order by valid_from
+            rows between current row and unbounded following
+        ) as next_from
     from {{ ref('dim_applicant') }}
 )
 
@@ -16,4 +18,4 @@ union all
 select sk_id_curr
 from {{ ref('dim_applicant') }}
 group by sk_id_curr
-having count(*) filter (where is_current) != 1
+having countIf(is_current) != 1

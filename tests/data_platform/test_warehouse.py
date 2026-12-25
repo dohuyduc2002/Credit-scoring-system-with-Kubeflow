@@ -1,7 +1,9 @@
-"""End to end against PostgreSQL. Tests run in file order; the last one adds a new batch."""
+"""End to end against ClickHouse and PostgreSQL. Tests run in file order; the last adds data."""
 
 import json
 import shutil
+import threading
+import uuid
 from pathlib import Path
 
 import numpy as np
@@ -14,19 +16,26 @@ from data_platform import db
 from data_platform.contracts import FEATURE_CONTRACT, all_contracts, load_contract
 from data_platform.contracts.validate import violations
 from data_platform.generation.schema import TABLES
+from data_platform.ingestion import load as loader
 from data_platform.ingestion.load import LoadError, load
 from data_platform.ingestion.metrics import publish_metrics, run_dbt_tool
+from data_platform.ingestion.serving import PublishError, publish_serving
 from data_platform.ingestion.snapshot import export_snapshot
 from data_platform.manifest import sha256_file, write_manifest
 
 
 def query(statement: str) -> list[tuple]:
-    with db.connect() as conn:
-        return conn.execute(statement).fetchall()
+    """Run a query on the ClickHouse warehouse."""
+    return db.clickhouse().query(statement).result_rows
+
+
+def app_query(statement: str, *parameters) -> list[tuple]:
+    with db.app_connect() as conn:
+        return conn.execute(statement, parameters or None).fetchall()
 
 
 def counts(schema: str) -> dict[str, int]:
-    return {t: query(f"SELECT count(*) FROM {schema}.{t}")[0][0] for t in TABLES}
+    return {t: query(f"SELECT count() FROM {schema}.{t}")[0][0] for t in TABLES}
 
 
 def source(landing: Path, table: str) -> pd.DataFrame:
@@ -60,7 +69,71 @@ def test_a_bad_batch_leaves_nothing_behind(warehouse, tmp_path):
     with pytest.raises(LoadError, match="sha256"):
         load(str(tmp_path), "corrupt")
     assert counts("bronze") == before
-    assert query("SELECT count(*) FROM ops.ingestion_batches")[0][0] == 2
+    assert app_query("SELECT count(*) FROM ops.ingestion_batches")[0][0] == 2
+    assert query("SELECT count() FROM system.tables WHERE name LIKE '_staging%'") == [
+        (0,)
+    ]
+
+
+class Interrupted(RuntimeError):
+    pass
+
+
+def test_an_interrupted_load_is_simply_run_again(warehouse, monkeypatch):
+    before = counts("bronze")
+    delivered = json.loads((warehouse / "late" / "manifest.json").read_text())["tables"]
+    connect = db.clickhouse
+
+    def dies_after_two_partitions():
+        client = connect()
+        command, replaced = client.command, []
+
+        def flaky(statement, *args, **kwargs):
+            if "REPLACE PARTITION" in statement:
+                if len(replaced) == 2:
+                    raise Interrupted
+                replaced.append(statement)
+            return command(statement, *args, **kwargs)
+
+        client.command = flaky
+        return client
+
+    ledger = "SELECT count(*) FROM ops.ingestion_batches WHERE batch_id = 'retry'"
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(loader.db, "clickhouse", dies_after_two_partitions)
+            with pytest.raises(Interrupted):
+                load(str(warehouse / "late"), "retry")
+        partial = counts("bronze")
+        assert sum(partial[t] > before[t] for t in TABLES) == 2  # half loaded ...
+        assert app_query(ledger) == [(0,)]  # ... and not recorded as done
+
+        assert load(str(warehouse / "late"), "retry")["status"] == "loaded"
+        after = counts("bronze")
+        assert {t: after[t] - before[t] for t in TABLES} == {
+            t: delivered.get(t, {"rows": 0})["rows"] for t in TABLES
+        }  # the two partitions that had made it were replaced, not appended to
+        assert app_query(ledger) == [(1,)]
+    finally:
+        for table in TABLES:
+            db.clickhouse().command(
+                f"ALTER TABLE bronze.{table} DROP PARTITION 'retry'"
+            )
+        with db.app_connect() as conn:
+            conn.execute("DELETE FROM ops.ingestion_batches WHERE batch_id = 'retry'")
+
+
+def test_bad_batch_ids_and_null_keys_are_rejected(warehouse, tmp_path):
+    with pytest.raises(LoadError, match="batch id"):
+        load(str(warehouse), "x' OR 1")
+    apps = pq.read_table(warehouse / "applications.parquet").slice(0, 1)
+    apps = apps.set_column(0, "sk_id_curr", pa.array([None], pa.int64()))
+    pq.write_table(apps, tmp_path / "applications.parquet")
+    write_manifest(tmp_path / "manifest.json", {"tables": {"applications": {
+        "file": "applications.parquet", "rows": 1,
+        "sha256": sha256_file(tmp_path / "applications.parquet")}}})  # fmt: skip
+    with pytest.raises(LoadError, match="null values in key columns"):
+        load(str(tmp_path), "nullkey")
 
 
 def test_silver_removes_exactly_the_injected_duplicates(warehouse):
@@ -70,7 +143,7 @@ def test_silver_removes_exactly_the_injected_duplicates(warehouse):
     bronze, silver = counts("bronze"), counts("silver")
     assert {t: bronze[t] - silver[t] for t in TABLES} == injected
     assert (
-        query("SELECT count(*) FROM silver.applications WHERE days_employed = 365243")[
+        query("SELECT count() FROM silver.applications WHERE days_employed = 365243")[
             0
         ][0]
         == 0
@@ -142,45 +215,115 @@ def test_point_in_time_features_match_an_independent_oracle(warehouse):
 
 
 def test_warehouse_matches_every_contract_and_the_validator_notices_drift(warehouse):
-    publish_metrics()
-    with db.connect() as conn:
-        assert [v for c in all_contracts() for v in violations(conn, c)] == []
-        broken = load_contract(FEATURE_CONTRACT)
-        broken["columns"][4]["type"] = "text"
-        broken["columns"][3]["nullable"] = False
-        broken["columns"].append({"name": "nope", "type": "text", "nullable": True})
-        found = violations(conn, broken)
+    client = db.clickhouse()
+    assert [v for c in all_contracts() for v in violations(client, c)] == []
+    broken = load_contract(FEATURE_CONTRACT)
+    broken["columns"][4]["type"] = "text"
+    broken["columns"][3]["nullable"] = False
+    broken["columns"].append({"name": "nope", "type": "text", "nullable": True})
+    found = violations(client, broken)
     assert any("amt_income_total: type" in v for v in found)
-    assert any("target: contains nulls" in v for v in found)
+    assert any("target: nullable=True" in v for v in found)
     assert any("nope: missing column" in v for v in found)
 
 
-def test_published_default_rate_matches_direct_sql(warehouse):
+_PUBLISHED = (
+    "SELECT metric_name, metric_date, dimension_name, dimension_value, metric_value "
+    "FROM gold.metric_daily ORDER BY 1, 2, 3, 4"
+)
+
+
+def test_published_metrics_match_direct_sql(warehouse):
     publish_metrics()
-    published = query("SELECT metric_name, metric_date, dimension_name, dimension_value, "
-                      "metric_value FROM gold.metric_daily ORDER BY 1, 2, 3, 4")  # fmt: skip
+    published = query(_PUBLISHED)
     publish_metrics()
-    assert published == query(
-        "SELECT metric_name, metric_date, dimension_name, dimension_value, metric_value "
-        "FROM gold.metric_daily ORDER BY 1, 2, 3, 4"
-    )
+    assert query(_PUBLISHED) == published
     direct = dict(
-        query(
-            "SELECT application_date, avg(target)::float8 FROM gold.fct_applications "
-            "WHERE target IS NOT NULL GROUP BY 1"
-        )
-    )
+        query("SELECT application_date, avg(target) FROM gold.fct_applications "
+              "WHERE target IS NOT NULL GROUP BY 1")
+    )  # fmt: skip
     rates = {r[1]: r[4] for r in published if r[0] == "default_rate" and r[2] == "all"}
     assert rates == pytest.approx(direct)
-    total = sum(
-        r[4] for r in published if r[0] == "application_count" and r[2] == "all"
+    assert (
+        sum(r[4] for r in published if r[0] == "application_count" and r[2] == "all")
+        == 600
     )
-    assert total == 600
-    last_total = query("SELECT metric_value FROM gold.metric_daily WHERE metric_name = "
-                       "'cumulative_credit_amount' ORDER BY metric_date DESC LIMIT 1")  # fmt: skip
-    assert last_total[0][0] == pytest.approx(
+    cumulative = [r for r in published if r[0] == "cumulative_credit_amount"]
+    assert max(r[1] for r in cumulative) == max(direct)  # not the end of the time spine
+    assert cumulative[-1][4] == pytest.approx(
         query("SELECT sum(amt_credit) FROM gold.fct_applications")[0][0]
     )
+    assert query(
+        "SELECT count() FROM system.tables WHERE name LIKE '_metric_daily%'"
+    ) == [(0,)]
+
+
+_DAILY = (
+    "SELECT metric_name, metric_date, dimension_name, dimension_value, metric_value"
+)
+
+
+def test_serving_copy_is_exact_atomic_and_keeps_grants(warehouse):
+    publish_metrics()
+    # A metric with no value for a day must arrive as NULL, not 0.
+    db.clickhouse().command(
+        "INSERT INTO gold.metric_daily (metric_name, metric_date, dimension_name, "
+        "dimension_value, metric_value) VALUES ('empty_day', '2024-01-01', 'all', 'all', NULL)"
+    )
+    rows = query("SELECT count() FROM gold.metric_daily")[0][0]
+    assert publish_serving() == {"metric_daily": rows}
+    served = app_query(f"{_DAILY} FROM serving.metric_daily ORDER BY 1, 2, 3, 4")
+    assert served == query(_PUBLISHED)
+    assert [r[4] for r in served if r[0] == "empty_day"] == [None]
+
+    role = f"reader_{uuid.uuid4().hex[:8]}"
+    with db.app_connect(autocommit=True) as conn:
+        conn.execute(f"CREATE ROLE {role}")
+        conn.execute(f"GRANT SELECT ON serving.metric_daily TO {role}")
+    seen: set[int] = set()
+    done = threading.Event()
+
+    def read() -> None:
+        with db.app_connect(autocommit=True) as conn:
+            while not done.is_set():
+                seen.add(
+                    conn.execute(
+                        "SELECT count(*) FROM serving.metric_daily"
+                    ).fetchone()[0]
+                )
+
+    reader = threading.Thread(target=read)
+    reader.start()
+    try:
+        for _ in range(3):
+            publish_serving()
+    finally:
+        done.set()
+        reader.join()
+    assert seen == {rows}  # never empty, never half written
+    assert app_query(
+        "SELECT has_table_privilege(%s, 'serving.metric_daily', 'select')", role
+    ) == [(True,)]
+
+
+def test_an_empty_source_leaves_serving_unchanged(warehouse):
+    publish_metrics()
+    publish_serving()
+    rows = app_query("SELECT count(*) FROM serving.metric_daily")
+    db.clickhouse().command("TRUNCATE TABLE gold.metric_daily")
+    with pytest.raises(PublishError, match="empty"):
+        publish_serving()
+    assert app_query("SELECT count(*) FROM serving.metric_daily") == rows
+    publish_metrics()
+
+
+def test_features_are_usable_as_a_point_in_time_source(warehouse):
+    table = "database = 'gold' AND table = 'feat_applicant_credit'"
+    assert query("SELECT sorting_key FROM system.tables WHERE database = 'gold' "
+                 "AND name = 'feat_applicant_credit'") == [("sk_id_curr, event_timestamp",)]  # fmt: skip
+    types = dict(query(f"SELECT name, type FROM system.columns WHERE {table}"))
+    for name in ("sk_id_curr", "event_timestamp", "created_at"):
+        assert not types[name].startswith("Nullable"), name
 
 
 def test_snapshot_is_chronological_complete_and_reproducible(warehouse, tmp_path):
@@ -204,6 +347,10 @@ def test_snapshot_is_chronological_complete_and_reproducible(warehouse, tmp_path
     assert len(train) / labelled == pytest.approx(0.70, abs=0.02)
     assert len(test) / labelled == pytest.approx(0.15, abs=0.02)
     assert export_snapshot(str(tmp_path)) == manifest
+    # New data parts and a different merge state must not change a single bit of the features.
+    run_dbt_tool("dbt", "build", "--select", "feat_applicant_credit")
+    for table in ("silver.bureau", "gold.fct_bureau_credits", "gold.fct_installments"):
+        db.clickhouse().command(f"OPTIMIZE TABLE {table} FINAL")
     run_dbt_tool("dbt", "build", "--select", "feat_applicant_credit")
     assert export_snapshot(str(tmp_path))["snapshot_id"] == manifest["snapshot_id"]
 
@@ -262,4 +409,4 @@ def test_a_changed_applicant_gets_a_new_scd2_version(warehouse, tmp_path):
     assert query(
         f"SELECT amt_income_total FROM gold.feat_applicant_credit WHERE sk_id_curr = {applicant}"
     ) == [(123456.0,)]
-    assert query("SELECT count(*) FROM gold.fct_applications")[0][0] == 600
+    assert query("SELECT count() FROM gold.fct_applications")[0][0] == 600

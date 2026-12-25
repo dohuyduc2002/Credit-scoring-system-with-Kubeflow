@@ -3,96 +3,70 @@ models:
 - name: dim_applicant
   columns:
   - name: applicant_key
-    data_type: text
-    constraints:
-    - type: not_null
+    data_type: String
     data_tests:
     - unique
   - name: sk_id_curr
-    data_type: bigint
-    constraints:
-    - type: not_null
+    data_type: Int64
   - name: code_gender
-    data_type: text
+    data_type: Nullable(String)
   - name: flag_own_car
-    data_type: text
+    data_type: Nullable(String)
   - name: flag_own_realty
-    data_type: text
+    data_type: Nullable(String)
   - name: cnt_children
-    data_type: integer
+    data_type: Nullable(Int64)
   - name: cnt_fam_members
-    data_type: double precision
+    data_type: Nullable(Float64)
   - name: amt_income_total
-    data_type: double precision
+    data_type: Nullable(Float64)
   - name: name_income_type
-    data_type: text
+    data_type: Nullable(String)
   - name: name_education_type
-    data_type: text
+    data_type: Nullable(String)
   - name: name_family_status
-    data_type: text
+    data_type: Nullable(String)
   - name: name_housing_type
-    data_type: text
+    data_type: Nullable(String)
   - name: occupation_type
-    data_type: text
+    data_type: Nullable(String)
   - name: organization_type
-    data_type: text
+    data_type: Nullable(String)
   - name: valid_from
-    data_type: timestamptz
-    constraints:
-    - type: not_null
+    data_type: DateTime64(6, 'UTC')
   - name: valid_to
-    data_type: timestamptz
+    data_type: Nullable(DateTime64(6, 'UTC'))
   - name: is_current
-    data_type: boolean
-    constraints:
-    - type: not_null
+    data_type: Bool
 - name: dim_date
   time_spine:
     standard_granularity_column: date_day
   columns:
   - name: date_day
-    data_type: date
-    constraints:
-    - type: not_null
+    data_type: Date32
     data_tests:
     - unique
     granularity: day
   - name: year
-    data_type: integer
-    constraints:
-    - type: not_null
+    data_type: Int64
   - name: quarter
-    data_type: integer
-    constraints:
-    - type: not_null
+    data_type: Int64
   - name: month
-    data_type: integer
-    constraints:
-    - type: not_null
+    data_type: Int64
   - name: month_start
-    data_type: date
-    constraints:
-    - type: not_null
+    data_type: Date32
   - name: iso_day_of_week
-    data_type: integer
-    constraints:
-    - type: not_null
+    data_type: Int64
   - name: is_weekend
-    data_type: boolean
-    constraints:
-    - type: not_null
+    data_type: Bool
 - name: dim_contract_type
   columns:
   - name: contract_type_key
-    data_type: text
-    constraints:
-    - type: not_null
+    data_type: String
     data_tests:
     - unique
   - name: name_contract_type
-    data_type: text
-    constraints:
-    - type: not_null
+    data_type: String
     data_tests:
     - unique
     - accepted_values:
@@ -143,18 +117,14 @@ models:
     denominator: application_count
   columns:
   - name: sk_id_curr
-    data_type: bigint
-    constraints:
-    - type: not_null
+    data_type: Int64
     data_tests:
     - unique
     entity:
       type: primary
       name: application
   - name: application_date
-    data_type: date
-    constraints:
-    - type: not_null
+    data_type: Date32
     data_tests:
     - relationships:
         arguments:
@@ -164,26 +134,26 @@ models:
     dimension:
       type: time
   - name: contract_type_key
-    data_type: text
+    data_type: Nullable(String)
     data_tests:
     - relationships:
         arguments:
           to: ref('dim_contract_type')
           field: contract_type_key
   - name: name_contract_type
-    data_type: text
+    data_type: Nullable(String)
     dimension:
       type: categorical
   - name: name_income_type
-    data_type: text
+    data_type: Nullable(String)
     dimension:
       type: categorical
   - name: code_gender
-    data_type: text
+    data_type: Nullable(String)
     dimension:
       type: categorical
   - name: target
-    data_type: integer
+    data_type: Nullable(Int64)
     data_tests:
     - accepted_values:
         arguments:
@@ -192,62 +162,48 @@ models:
           - 1
           quote: false
   - name: amt_income_total
-    data_type: double precision
+    data_type: Nullable(Float64)
   - name: amt_credit
-    data_type: double precision
+    data_type: Nullable(Float64)
   - name: amt_annuity
-    data_type: double precision
+    data_type: Nullable(Float64)
   - name: amt_goods_price
-    data_type: double precision
+    data_type: Nullable(Float64)
   - name: credit_income_ratio
-    data_type: double precision
+    data_type: Nullable(Float64)
   - name: _ingested_at
-    data_type: timestamptz
-    constraints:
-    - type: not_null
+    data_type: DateTime64(6, 'UTC')
 - name: fct_bureau_credits
   columns:
   - name: sk_id_bureau
-    data_type: bigint
-    constraints:
-    - type: not_null
+    data_type: Int64
     data_tests:
     - unique
   - name: sk_id_curr
-    data_type: bigint
-    constraints:
-    - type: not_null
+    data_type: Int64
     data_tests:
     - relationships:
         arguments:
           to: ref('fct_applications')
           field: sk_id_curr
   - name: application_date
-    data_type: date
-    constraints:
-    - type: not_null
+    data_type: Date32
   - name: credit_date
-    data_type: date
-    constraints:
-    - type: not_null
+    data_type: Date32
   - name: days_credit
-    data_type: integer
-    constraints:
-    - type: not_null
+    data_type: Int64
   - name: credit_active
-    data_type: text
+    data_type: Nullable(String)
   - name: credit_type
-    data_type: text
+    data_type: Nullable(String)
   - name: amt_credit_sum
-    data_type: double precision
+    data_type: Nullable(Float64)
   - name: amt_credit_sum_debt
-    data_type: double precision
+    data_type: Nullable(Float64)
   - name: amt_credit_sum_overdue
-    data_type: double precision
+    data_type: Nullable(Float64)
   - name: _ingested_at
-    data_type: timestamptz
-    constraints:
-    - type: not_null
+    data_type: DateTime64(6, 'UTC')
 - name: fct_installments
   semantic_model: true
   agg_time_dimension: due_date
@@ -260,22 +216,16 @@ models:
     expr: is_late
   columns:
   - name: installment_row_id
-    data_type: text
-    constraints:
-    - type: not_null
+    data_type: String
     data_tests:
     - unique
     entity:
       type: primary
       name: installment
   - name: sk_id_prev
-    data_type: bigint
-    constraints:
-    - type: not_null
+    data_type: Int64
   - name: sk_id_curr
-    data_type: bigint
-    constraints:
-    - type: not_null
+    data_type: Int64
     data_tests:
     - relationships:
         arguments:
@@ -285,24 +235,20 @@ models:
       type: foreign
       name: application
   - name: due_date
-    data_type: date
-    constraints:
-    - type: not_null
+    data_type: Date32
     granularity: day
     dimension:
       type: time
   - name: days_instalment
-    data_type: integer
-    constraints:
-    - type: not_null
+    data_type: Int64
   - name: days_entry_payment
-    data_type: integer
+    data_type: Nullable(Int64)
   - name: amt_instalment
-    data_type: double precision
+    data_type: Nullable(Float64)
   - name: amt_payment
-    data_type: double precision
+    data_type: Nullable(Float64)
   - name: is_late
-    data_type: integer
+    data_type: Nullable(Int64)
     data_tests:
     - accepted_values:
         arguments:
@@ -311,79 +257,63 @@ models:
           - 1
           quote: false
   - name: payment_ratio
-    data_type: double precision
+    data_type: Nullable(Float64)
   - name: _ingested_at
-    data_type: timestamptz
-    constraints:
-    - type: not_null
+    data_type: DateTime64(6, 'UTC')
 - name: obt_application_risk
   columns:
   - name: sk_id_curr
-    data_type: bigint
-    constraints:
-    - type: not_null
+    data_type: Int64
     data_tests:
     - unique
   - name: application_date
-    data_type: date
-    constraints:
-    - type: not_null
+    data_type: Date32
   - name: target
-    data_type: integer
+    data_type: Nullable(Int64)
   - name: name_contract_type
-    data_type: text
+    data_type: Nullable(String)
   - name: code_gender
-    data_type: text
+    data_type: Nullable(String)
   - name: name_income_type
-    data_type: text
+    data_type: Nullable(String)
   - name: name_education_type
-    data_type: text
+    data_type: Nullable(String)
   - name: name_family_status
-    data_type: text
+    data_type: Nullable(String)
   - name: name_housing_type
-    data_type: text
+    data_type: Nullable(String)
   - name: occupation_type
-    data_type: text
+    data_type: Nullable(String)
   - name: organization_type
-    data_type: text
+    data_type: Nullable(String)
   - name: age_years
-    data_type: double precision
+    data_type: Nullable(Float64)
   - name: amt_income_total
-    data_type: double precision
+    data_type: Nullable(Float64)
   - name: amt_credit
-    data_type: double precision
+    data_type: Nullable(Float64)
   - name: amt_annuity
-    data_type: double precision
+    data_type: Nullable(Float64)
   - name: credit_income_ratio
-    data_type: double precision
+    data_type: Nullable(Float64)
   - name: annuity_income_ratio
-    data_type: double precision
+    data_type: Nullable(Float64)
   - name: ext_source_mean
-    data_type: double precision
+    data_type: Nullable(Float64)
   - name: external_risk_band
-    data_type: text
-    constraints:
-    - type: not_null
+    data_type: String
   - name: bureau_loan_count
-    data_type: double precision
-    constraints:
-    - type: not_null
+    data_type: Float64
   - name: bureau_overdue_sum
-    data_type: double precision
-    constraints:
-    - type: not_null
+    data_type: Float64
   - name: prev_refused_count
-    data_type: double precision
-    constraints:
-    - type: not_null
+    data_type: Float64
   - name: inst_late_payment_rate
-    data_type: double precision
+    data_type: Nullable(Float64)
 - name: feat_applicant_credit
   columns:
   - name: sk_id_curr
-    data_type: bigint
-    constraints:
-    - type: not_null
+    data_type: Int64
     data_tests:
     - unique
     - relationships:
@@ -391,115 +321,97 @@ models:
           to: ref('fct_applications')
           field: sk_id_curr
   - name: event_timestamp
-    data_type: timestamptz
-    constraints:
-    - type: not_null
+    data_type: DateTime64(6, 'UTC')
   - name: created_at
-    data_type: timestamptz
-    constraints:
-    - type: not_null
+    data_type: DateTime64(6, 'UTC')
   - name: target
-    data_type: integer
+    data_type: Nullable(Int64)
   - name: amt_income_total
-    data_type: double precision
+    data_type: Nullable(Float64)
   - name: amt_credit
-    data_type: double precision
+    data_type: Nullable(Float64)
   - name: amt_annuity
-    data_type: double precision
+    data_type: Nullable(Float64)
   - name: amt_goods_price
-    data_type: double precision
+    data_type: Nullable(Float64)
   - name: cnt_children
-    data_type: double precision
+    data_type: Nullable(Float64)
   - name: cnt_fam_members
-    data_type: double precision
+    data_type: Nullable(Float64)
   - name: region_population_relative
-    data_type: double precision
+    data_type: Nullable(Float64)
   - name: region_rating_client
-    data_type: double precision
+    data_type: Nullable(Float64)
   - name: age_years
-    data_type: double precision
+    data_type: Nullable(Float64)
   - name: employed_years
-    data_type: double precision
+    data_type: Nullable(Float64)
   - name: registration_years
-    data_type: double precision
+    data_type: Nullable(Float64)
   - name: id_publish_years
-    data_type: double precision
+    data_type: Nullable(Float64)
   - name: own_car_age
-    data_type: double precision
+    data_type: Nullable(Float64)
   - name: ext_source_1
-    data_type: double precision
+    data_type: Nullable(Float64)
   - name: ext_source_2
-    data_type: double precision
+    data_type: Nullable(Float64)
   - name: ext_source_3
-    data_type: double precision
+    data_type: Nullable(Float64)
   - name: ext_source_mean
-    data_type: double precision
+    data_type: Nullable(Float64)
   - name: credit_income_ratio
-    data_type: double precision
+    data_type: Nullable(Float64)
   - name: annuity_income_ratio
-    data_type: double precision
+    data_type: Nullable(Float64)
   - name: credit_goods_ratio
-    data_type: double precision
+    data_type: Nullable(Float64)
   - name: bureau_loan_count
-    data_type: double precision
-    constraints:
-    - type: not_null
+    data_type: Float64
   - name: bureau_active_count
-    data_type: double precision
-    constraints:
-    - type: not_null
+    data_type: Float64
   - name: bureau_credit_sum
-    data_type: double precision
-    constraints:
-    - type: not_null
+    data_type: Float64
   - name: bureau_debt_sum
-    data_type: double precision
-    constraints:
-    - type: not_null
+    data_type: Float64
   - name: bureau_overdue_sum
-    data_type: double precision
-    constraints:
-    - type: not_null
+    data_type: Float64
   - name: bureau_days_credit_max
-    data_type: double precision
+    data_type: Nullable(Float64)
   - name: prev_application_count
-    data_type: double precision
-    constraints:
-    - type: not_null
+    data_type: Float64
   - name: prev_refused_count
-    data_type: double precision
-    constraints:
-    - type: not_null
+    data_type: Float64
   - name: prev_approved_rate
-    data_type: double precision
+    data_type: Nullable(Float64)
   - name: inst_late_payment_rate
-    data_type: double precision
+    data_type: Nullable(Float64)
   - name: inst_payment_ratio_mean
-    data_type: double precision
+    data_type: Nullable(Float64)
   - name: pos_dpd_max
-    data_type: double precision
+    data_type: Nullable(Float64)
   - name: cc_utilization_avg
-    data_type: double precision
+    data_type: Nullable(Float64)
   - name: name_contract_type
-    data_type: text
+    data_type: Nullable(String)
   - name: code_gender
-    data_type: text
+    data_type: Nullable(String)
   - name: flag_own_car
-    data_type: text
+    data_type: Nullable(String)
   - name: flag_own_realty
-    data_type: text
+    data_type: Nullable(String)
   - name: name_income_type
-    data_type: text
+    data_type: Nullable(String)
   - name: name_education_type
-    data_type: text
+    data_type: Nullable(String)
   - name: name_family_status
-    data_type: text
+    data_type: Nullable(String)
   - name: name_housing_type
-    data_type: text
+    data_type: Nullable(String)
   - name: occupation_type
-    data_type: text
+    data_type: Nullable(String)
   - name: organization_type
-    data_type: text
+    data_type: Nullable(String)
 
 unit_tests:
   - name: installments_flags_late_and_drops_future

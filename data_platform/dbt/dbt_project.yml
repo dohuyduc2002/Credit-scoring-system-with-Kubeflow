@@ -17,10 +17,12 @@ models:
     silver:
       +schema: silver
       +materialized: incremental
-      +incremental_strategy: delete+insert
+      +incremental_strategy: delete_insert
       +on_schema_change: fail
+      +engine: MergeTree()
     gold:
       +schema: gold
       +materialized: table
+      +engine: MergeTree()
       +contract:
         enforced: true

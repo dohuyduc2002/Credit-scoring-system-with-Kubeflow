@@ -6,8 +6,9 @@ readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "dbt-core==1.12.8",
-    "dbt-postgres==1.11.0",
-    "dbt-metricflow[dbt-postgres]==0.16.0",
+    "clickhouse-connect>=0.9",
+    "dbt-clickhouse==1.10.4",
+    "dbt-metricflow[dbt-clickhouse]==0.16.0",
     "numpy>=2.1",
     "pandas==2.3.3",
     "pyarrow>=18",

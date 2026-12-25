@@ -41,16 +41,9 @@ def read_features() -> pa.Table:
     query = (
         f"SELECT {', '.join(names)} FROM {contract['table']} ORDER BY event_timestamp, sk_id_curr"
     )
-    with db.connect() as conn:
-        rows = conn.execute(query).fetchall()
-    columns = list(zip(*rows, strict=True)) if rows else [[] for _ in names]
-    return pa.table(
-        [
-            pa.array(values, _ARROW[c["type"]])
-            for values, c in zip(columns, contract["columns"], strict=True)
-        ],
-        names=names,
-    )
+    schema = pa.schema([(c["name"], _ARROW[c["type"]]) for c in contract["columns"]])
+    # One chunk per column: the parquet bytes then do not depend on ClickHouse block sizes.
+    return db.clickhouse().query_arrow(query).cast(schema).combine_chunks()
 
 
 def split(features: pa.Table) -> tuple[dict[str, pa.Table], dict[str, str]]:

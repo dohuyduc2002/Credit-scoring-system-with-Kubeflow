@@ -16,19 +16,31 @@ agents:
   kagent: "1.1.1"
   kagent_api: api.kagent.dev/v1alpha3
   substrate: "1.1.0"
+  agentgateway: "1.8.1"
+  keda: "2.21.2"
 data_platform:
   airflow: "3.4.1"
   airflow_helm_chart: "1.22.0"
   astronomer_cosmos: "1.16.1"
   dbt_core: "1.12.8"
-  dbt_postgres: "1.11.0"
-  dbt_metricflow: "0.16.0"
+  clickhouse: "26.12.6.9"          # latest stable; newest LTS is 26.8
+  dbt_clickhouse: "1.10.4"
+  dbt_metricflow: "0.16.0"         # metricflow 0.214.0, first release with (experimental) ClickHouse support
   openmetadata: "2.1.2"
   openmetadata_helm_chart: "2.1.2"
   metabase: "0.66.3.3"
   postgres: "18"                   # 19.0 is a brand-new .0 major; 18 is the newest patched one (18.7)
   pgvector: "1.0.0"
+streaming:                         # Kafka/Flink connector versions must match; adjust to the newest compatible set
+  strimzi: "1.4.0"
+  flink: "2.4.0"
+  flink_operator: "1.16.1"
+  flink_connector_kafka: "5.1.0"
+  debezium: "3.8.0.Final"
+  clickhouse_kafka_connect: "1.7.0"
 ml:
+  feast: "0.69.0"
+  redis: "8.8"
   mlflow: "3.19.0"
   mlflow_helm_chart: "1.11.7"
   scikit_learn: "1.10.0"

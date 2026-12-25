@@ -1,10 +1,17 @@
 -- Also the MetricFlow time spine.
+{{ config(order_by=['date_day']) }}
+
+with days as (
+    select toDate32('2000-01-01') + toInt32(number) as day
+    from numbers(dateDiff('day', toDate32('2000-01-01'), toDate32('2036-01-01')))
+)
+
 select
-    day::date as date_day,
-    extract(year from day)::integer as year,
-    extract(quarter from day)::integer as quarter,
-    extract(month from day)::integer as month,
-    date_trunc('month', day)::date as month_start,
-    extract(isodow from day)::integer as iso_day_of_week,
-    extract(isodow from day) >= 6 as is_weekend
-from generate_series(date '2000-01-01', date '2035-12-31', interval '1 day') as series (day)
+    cast(day, 'Date32') as date_day,
+    cast(toYear(day), 'Int64') as year,
+    cast(toQuarter(day), 'Int64') as quarter,
+    cast(toMonth(day), 'Int64') as month,
+    cast(day - (toDayOfMonth(day) - 1), 'Date32') as month_start,
+    cast(toDayOfWeek(day), 'Int64') as iso_day_of_week,
+    cast(toDayOfWeek(day) >= 6, 'Bool') as is_weekend
+from days

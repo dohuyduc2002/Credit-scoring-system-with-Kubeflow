@@ -1,4 +1,4 @@
-{{ config(indexes=[{'columns': ['sk_id_curr', 'valid_from'], 'unique': True}]) }}
+{{ config(order_by=['sk_id_curr', 'valid_from']) }}
 
 with versions as (
     select
@@ -8,25 +8,30 @@ with versions as (
 )
 
 select
-    md5(sk_id_curr::text || '|' || version_number::text) as applicant_key,
-    sk_id_curr,
-    code_gender,
-    flag_own_car,
-    flag_own_realty,
-    cnt_children::integer as cnt_children,
-    cnt_fam_members,
-    amt_income_total,
-    name_income_type,
-    name_education_type,
-    name_family_status,
-    name_housing_type,
-    occupation_type,
-    organization_type,
+    lower(hex(MD5(concat(toString(v.sk_id_curr), '|', toString(v.version_number)))))
+        as applicant_key,
+    v.sk_id_curr as sk_id_curr,
+    v.code_gender as code_gender,
+    v.flag_own_car as flag_own_car,
+    v.flag_own_realty as flag_own_realty,
+    cast(v.cnt_children, 'Nullable(Int64)') as cnt_children,
+    v.cnt_fam_members as cnt_fam_members,
+    v.amt_income_total as amt_income_total,
+    v.name_income_type as name_income_type,
+    v.name_education_type as name_education_type,
+    v.name_family_status as name_family_status,
+    v.name_housing_type as name_housing_type,
+    v.occupation_type as occupation_type,
+    v.organization_type as organization_type,
     -- The first version is valid since the application, not since it was loaded.
-    case
-        when version_number = 1 then application_date::timestamp at time zone 'UTC'
-        else dbt_valid_from::timestamptz
-    end as valid_from,
-    dbt_valid_to::timestamptz as valid_to,
-    dbt_valid_to is null as is_current
-from versions
+    cast(
+        if(
+            v.version_number = 1,
+            toDateTime64(v.application_date, 6, 'UTC'),
+            v.dbt_valid_from
+        ),
+        'DateTime64(6, \'UTC\')'
+    ) as valid_from,
+    cast(v.dbt_valid_to, 'Nullable(DateTime64(6, \'UTC\'))') as valid_to,
+    cast(v.dbt_valid_to is null, 'Bool') as is_current
+from versions as v

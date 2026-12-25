@@ -12,10 +12,10 @@ FIRST_APPLICATION_DATE = date(2023, 1, 1)
 APPLICATION_WINDOW_DAYS = 1096
 
 _TYPES = {
-    "i": (pa.int64(), "bigint"),
-    "f": (pa.float64(), "double precision"),
-    "s": (pa.string(), "text"),
-    "d": (pa.date32(), "date"),
+    "i": (pa.int64(), "Int64"),
+    "f": (pa.float64(), "Float64"),
+    "s": (pa.string(), "String"),
+    "d": (pa.date32(), "Date32"),
 }
 
 
@@ -167,20 +167,46 @@ def arrow_schema(table: str) -> pa.Schema:
     return pa.schema([(name, _TYPES[kind][0]) for name, kind in TABLES[table]])
 
 
+# Sorting keys of the bronze tables. These columns (and application_date) are never null.
+BRONZE_ORDER_BY = {
+    "applications": ("sk_id_curr",),
+    "bureau": ("sk_id_curr", "sk_id_bureau"),
+    "bureau_balance": ("sk_id_bureau", "months_balance"),
+    "previous_applications": ("sk_id_curr", "sk_id_prev"),
+    "pos_cash_balance": ("sk_id_prev", "months_balance"),
+    "installments_payments": ("sk_id_curr", "sk_id_prev", "num_instalment_number"),
+    "credit_card_balance": ("sk_id_prev", "months_balance"),
+}
+
+
+def required_columns(table: str) -> set[str]:
+    return {*BRONZE_ORDER_BY[table], *(["application_date"] if table == "applications" else [])}
+
+
 def bronze_ddl() -> str:
-    """DDL of the bronze tables; `ingestion/sql/002_bronze.sql` is this function's output."""
+    """DDL of the bronze tables; `ingestion/sql/clickhouse/002_bronze.sql` is this output.
+
+    One partition per batch, so that loading a batch again replaces it as a whole.
+    """
     statements = ["-- Rendered from data_platform.generation.schema.bronze_ddl()."]
     for table, columns in TABLES.items():
-        lines = [f"    {name} {_TYPES[kind][1]}" for name, kind in columns]
+        required = required_columns(table)
+        lines = [
+            f"    {name} {_TYPES[kind][1]}"
+            if name in required
+            else f"    {name} Nullable({_TYPES[kind][1]})"
+            for name, kind in columns
+        ]
         lines += [
-            "    _batch_id text NOT NULL",
-            "    _source_file text NOT NULL",
-            "    _ingested_at timestamptz NOT NULL DEFAULT now()",
+            "    _batch_id String",
+            "    _source_file String",
+            "    _ingested_at DateTime64(6, 'UTC')",
         ]
         body = ",\n".join(lines)
-        statements.append(f"CREATE TABLE IF NOT EXISTS bronze.{table} (\n{body}\n);")
         statements.append(
-            f"CREATE INDEX IF NOT EXISTS {table}_ingested_at_idx ON bronze.{table} (_ingested_at);"
+            f"CREATE TABLE IF NOT EXISTS bronze.{table} (\n{body}\n)\n"
+            f"ENGINE = MergeTree\nPARTITION BY _batch_id\n"
+            f"ORDER BY ({', '.join(BRONZE_ORDER_BY[table])});"
         )
     return "\n\n".join(statements) + "\n"
 

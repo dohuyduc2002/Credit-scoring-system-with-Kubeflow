@@ -1,31 +1,41 @@
-"""Compare the contract YAML files with the columns that actually exist in the warehouse.
+"""Compare the contract YAML files with the columns that actually exist in ClickHouse.
 
 python -m data_platform.contracts.validate
 """
 
 from __future__ import annotations
 
+import re
 import sys
 
-from psycopg import Connection, sql
+from clickhouse_connect.driver.client import Client
 
 from data_platform import db
 from data_platform.contracts import FEATURE_CONTRACT, all_contracts, load_contract
 
-_ALIASES = {"timestamp with time zone": "timestamptz"}
+# Logical contract types in ClickHouse.
+CLICKHOUSE_TYPES = {
+    "bigint": "Int64",
+    "integer": "Int64",
+    "double precision": "Float64",
+    "text": "String",
+    "date": "Date32",
+    "boolean": "Bool",
+    "timestamptz": "DateTime64(6, 'UTC')",
+}
+_NULLABLE = re.compile(r"Nullable\((.*)\)")
 
 
-def violations(conn: Connection, contract: dict) -> list[str]:
+def violations(client: Client, contract: dict) -> list[str]:
     table = contract["table"]
-    schema, name = table.split(".")
-    actual = {
-        column: _ALIASES.get(kind, kind)
-        for column, kind in conn.execute(
-            "SELECT column_name, data_type FROM information_schema.columns "
-            "WHERE table_schema = %s AND table_name = %s ORDER BY ordinal_position",
-            (schema, name),
-        ).fetchall()
-    }
+    database, name = table.split(".")
+    actual = dict(
+        client.query(
+            "SELECT name, type FROM system.columns "
+            "WHERE database = {database:String} AND table = {table:String} ORDER BY position",
+            parameters={"database": database, "table": name},
+        ).result_rows
+    )
     if not actual:
         return [f"{table}: table does not exist"]
     expected = {c["name"]: c for c in contract["columns"]}
@@ -34,14 +44,12 @@ def violations(conn: Connection, contract: dict) -> list[str]:
     for column, spec in expected.items():
         if column not in actual:
             continue
-        if actual[column] != spec["type"]:
-            found.append(f"{table}.{column}: type {actual[column]}, contract {spec['type']}")
-        if not spec["nullable"]:
-            query = sql.SQL("SELECT EXISTS (SELECT 1 FROM {} WHERE {} IS NULL)").format(
-                sql.Identifier(schema, name), sql.Identifier(column)
-            )
-            if conn.execute(query).fetchone()[0]:
-                found.append(f"{table}.{column}: contains nulls but is not nullable")
+        nullable = _NULLABLE.fullmatch(actual[column])
+        kind = nullable[1] if nullable else actual[column]
+        if kind != CLICKHOUSE_TYPES[spec["type"]]:
+            found.append(f"{table}.{column}: type {kind}, contract {spec['type']}")
+        if bool(nullable) != spec["nullable"]:
+            found.append(f"{table}.{column}: nullable={bool(nullable)}, contract says otherwise")
     # Feature order is part of the model interface.
     feature_table = load_contract(FEATURE_CONTRACT)["table"]
     if table == feature_table and not found and list(actual) != list(expected):
@@ -50,8 +58,8 @@ def violations(conn: Connection, contract: dict) -> list[str]:
 
 
 def main() -> None:
-    with db.connect() as conn:
-        found = [line for contract in all_contracts() for line in violations(conn, contract)]
+    client = db.clickhouse()
+    found = [line for contract in all_contracts() for line in violations(client, contract)]
     print("\n".join(found) or f"{len(all_contracts())} contracts match the warehouse")
     sys.exit(1 if found else 0)
 
