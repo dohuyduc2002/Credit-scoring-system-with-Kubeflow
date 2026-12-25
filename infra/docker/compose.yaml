@@ -2,7 +2,8 @@
 #   cp infra/docker/.env.example infra/docker/.env   # then fill in the empty values
 #   docker compose -f infra/docker/compose.yaml up -d --build
 # Add `--profile openmetadata` for the catalogue (needs about 4 GB of extra memory) and
-# `--profile streaming` for CDC, Kafka, Flink and the feature writer (about 5 GB).
+# `--profile streaming` for CDC, Kafka, Flink and the feature writer (about 5 GB), and
+# `--profile analytics` for the analytics agent, its metrics server and the LLM gateway.
 name: credit-platform
 
 x-warehouse: &warehouse
@@ -10,6 +11,9 @@ x-warehouse: &warehouse
   CLICKHOUSE_PORT: "8123"
   CLICKHOUSE_USER: ${CLICKHOUSE_USER:?set in .env}
   CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?set in .env}
+
+# The read-only account of ../kubernetes/data-platform/clickhouse/reader.xml.
+x-reader-password: &reader-password ${CLICKHOUSE_READER_PASSWORD:?set in .env}
 
 x-app-db: &app-db
   APP_DB_HOST: app-postgres
@@ -132,12 +136,14 @@ services:
     environment:
       CLICKHOUSE_USER: ${CLICKHOUSE_USER:?set in .env}
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?set in .env}
+      CLICKHOUSE_READER_PASSWORD: *reader-password
     ulimits:
       nofile: {soft: 262144, hard: 262144}
     volumes:
       - clickhouse-data:/var/lib/clickhouse
       # The stream tables exist without the streaming profile too, so dashboards can query them.
       - ../../data_platform/streaming/sql/stream.sql:/docker-entrypoint-initdb.d/stream.sql:ro
+      - ../kubernetes/data-platform/clickhouse/reader.xml:/etc/clickhouse-server/users.d/reader.xml:ro
     networks:
       default:
         aliases: [clickhouse.data-platform]
@@ -332,9 +338,15 @@ services:
     image: docker.io/microwave1005/credit-data-platform:0.1.0
     environment:
       <<: *warehouse
+      # Metabase connects to the warehouse as this account.
+      CLICKHOUSE_READER_USER: credit_reader
+      CLICKHOUSE_READER_PASSWORD: *reader-password
       METABASE_URL: http://metabase:3000
       METABASE_ADMIN_EMAIL: ${METABASE_ADMIN_EMAIL:?set in .env}
       METABASE_ADMIN_PASSWORD: ${METABASE_ADMIN_PASSWORD:?set in .env}
+      # The analytics agent's account (analytics profile).
+      METABASE_PUBLISHER_EMAIL: ${METABASE_PUBLISHER_EMAIL:-}
+      METABASE_PUBLISHER_PASSWORD: ${METABASE_PUBLISHER_PASSWORD:-}
     command: ["python", "-m", "data_platform.bi.metabase.provision"]
     depends_on:
       metabase:
@@ -616,6 +628,105 @@ services:
         condition: service_completed_successfully
       schema-registry:
         condition: service_healthy
+
+  # The analytics agent, without agentgateway: a single local user, so there are no callers to tell
+  # apart. analytics-api calls Bifrost with the analytics virtual key and semantic-mcp with the same
+  # value as its token. Bifrost runs the cluster's config.json; to use an external API, set its URL and
+  # model name there (see infra/kubernetes/llm-gateway/kustomization.yaml).
+  bifrost:
+    <<: *restart
+    profiles: [analytics]
+    image: maximhq/bifrost:v2.9.2@sha256:1d0a243bf1d1c3e52c4673e0b8a0fca937774c3172e46023d1b5865cde76352e
+    working_dir: /app/data
+    environment:
+      # Any OpenAI-compatible server (the path before /v1); the cluster's model needs a GPU.
+      SELF_HOSTED_LLM_URL: ${SELF_HOSTED_LLM_URL:-http://host.docker.internal:8000}
+      EXTERNAL_LLM_API_KEY: ${EXTERNAL_LLM_API_KEY:-}
+      BIFROST_KEY_REVIEW: ${BIFROST_KEY_REVIEW:-}
+      BIFROST_KEY_ANALYTICS: ${BIFROST_KEY_ANALYTICS:-}
+      BIFROST_ADMIN_USERNAME: admin
+      BIFROST_ADMIN_PASSWORD: ${BIFROST_ADMIN_PASSWORD:-}
+      BIFROST_ENCRYPTION_KEY: ${BIFROST_ENCRYPTION_KEY:-}
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    volumes:
+      - ../kubernetes/llm-gateway/config.json:/app/data/config.json:ro
+      - ../kubernetes/llm-gateway/empty.json:/app/data/empty.json:ro
+    ports: ["127.0.0.1:8088:8080"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health"]
+      interval: 10s
+      retries: 30
+
+  semantic-mcp:
+    <<: *restart
+    profiles: [analytics]
+    image: docker.io/microwave1005/credit-data-platform:0.1.0
+    build:
+      context: ../..
+      dockerfile: infra/docker/data-platform.Dockerfile
+    environment:
+      <<: *warehouse
+      CLICKHOUSE_USER: credit_reader
+      CLICKHOUSE_PASSWORD: *reader-password
+      MCP_AUTH_TOKEN: ${BIFROST_KEY_ANALYTICS:-}
+    command: ["python", "-m", "data_platform.semantic.server"]
+    ports: ["127.0.0.1:8089:8080"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/healthz')"]
+      interval: 15s
+      retries: 30
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+
+  # The agent's tables, which the cluster's install creates.
+  analytics-init:
+    profiles: [analytics]
+    image: pgvector/pgvector:1.0.0-pg18
+    environment:
+      PGHOST: app-postgres
+      PGUSER: ${APP_DB_USER:?set in .env}
+      PGPASSWORD: ${APP_DB_PASSWORD:?set in .env}
+      PGDATABASE: credit
+    volumes:
+      - ../../ai_platform/analytics/schema.sql:/schema.sql:ro
+    command: ["psql", "-v", "ON_ERROR_STOP=1", "-f", "/schema.sql"]
+    depends_on:
+      app-postgres:
+        condition: service_healthy
+
+  analytics-api:
+    <<: *restart
+    profiles: [analytics]
+    image: docker.io/microwave1005/credit-analytics:0.1.0
+    build:
+      context: ../..
+      dockerfile: ai_platform/analytics/Dockerfile
+    environment:
+      <<: *app-db
+      LLM_BASE_URL: http://bifrost:8080/v1
+      LLM_MODEL: analytics
+      GATEWAY_API_KEY: ${BIFROST_KEY_ANALYTICS:-}
+      SEMANTIC_MCP_URL: http://semantic-mcp:8080/mcp
+      METABASE_URL: http://metabase:3000
+      METABASE_PUBLIC_URL: http://localhost:3000
+      METABASE_PUBLISHER_EMAIL: ${METABASE_PUBLISHER_EMAIL:-}
+      METABASE_PUBLISHER_PASSWORD: ${METABASE_PUBLISHER_PASSWORD:-}
+      ANALYTICS_ANALYST_TOKENS: ${ANALYTICS_ANALYST_TOKENS:-}
+    ports: ["127.0.0.1:8090:8080"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/readyz')"]
+      interval: 15s
+      retries: 30
+    depends_on:
+      analytics-init:
+        condition: service_completed_successfully
+      bifrost:
+        condition: service_healthy
+      semantic-mcp:
+        condition: service_healthy
+      metabase-provision:
+        condition: service_completed_successfully
 
 volumes:
   kafka-data:

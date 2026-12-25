@@ -1,4 +1,4 @@
-<!-- One account, from Secret clickhouse-credentials. The passwordless default user is removed. -->
+<!-- The owner account, from Secret clickhouse-credentials (reader.xml adds the read-only one). The passwordless default user is removed. -->
 <clickhouse>
     <users>
         <default remove="remove"/>

@@ -43,7 +43,14 @@ equivalents. Pass passwords through environment variables. Then create the Secre
 | `ate-system` | `substrate-postgres-readwrite` | `readWriteConnectionString` |
 | `ate-system` | `ate-snapshot-s3` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` |
 | `credit-agents` | `credit-mcp-auth`, `insights-mcp-auth` | `token` (random, 16+ characters) |
-| `agent-gateway` | `agent-gateway-secrets` | `SESSION_KEY` (64 hex), `CREDIT_MCP_TOKEN`, `INSIGHTS_MCP_TOKEN` (the two tokens above), `AGW_KEY_{COORDINATOR,RISK_ANALYST,POLICY_SPECIALIST,MONITORING_SPECIALIST,REVIEW_SERVICE}` |
+| `agent-gateway` | `agent-gateway-secrets` | `SESSION_KEY` (64 hex), `CREDIT_MCP_TOKEN`, `INSIGHTS_MCP_TOKEN`, `SEMANTIC_MCP_TOKEN` (the MCP tokens), `AGW_KEY_{COORDINATOR,RISK_ANALYST,POLICY_SPECIALIST,MONITORING_SPECIALIST,REVIEW_SERVICE,ANALYTICS_AGENT}`, `BIFROST_KEY_{REVIEW,ANALYTICS}` (the virtual keys below) |
+| `llm-gateway` | `bifrost-secrets` | `BIFROST_KEY_{REVIEW,ANALYTICS}` (`sk-bf-` and 16+ random characters), `BIFROST_ADMIN_USERNAME`, `BIFROST_ADMIN_PASSWORD`, `BIFROST_ENCRYPTION_KEY` |
+| `llm-gateway` | `llm-external` (optional) | `EXTERNAL_LLM_API_KEY` |
+| `data-platform` | `semantic-mcp-auth` | `token` (`SEMANTIC_MCP_TOKEN`) |
+| `data-platform`, `credit-agents` | `metabase-publisher` | `METABASE_PUBLISHER_EMAIL`, `METABASE_PUBLISHER_PASSWORD` |
+| `credit-agents` | `gateway-key-analytics-agent` | `apiKey` (`AGW_KEY_ANALYTICS_AGENT`) |
+| `credit-agents` | `credit-analytics-auth` | `ANALYTICS_ANALYST_TOKENS` (JSON, analyst name to token) |
+| `credit-agents` | `credit-analytics-app-db` | `APP_DB_USER`, `APP_DB_PASSWORD` |
 | `credit-agents` | `gateway-key-coordinator`, `gateway-key-review-service` | `apiKey` (the matching `AGW_KEY_*`) |
 | `credit-agents` | `gateway-key-risk-analyst`, `gateway-key-policy-specialist`, `gateway-key-monitoring-specialist` | `authorization` (`Bearer <AGW_KEY_*>`) |
 | `credit-agents` | `credit-review-auth` | `REVIEW_ANALYST_TOKENS` (JSON, analyst name to token) |
@@ -78,7 +85,12 @@ psql "$APP_DB_ADMIN_URL" -v ON_ERROR_STOP=1 -f ai_platform/agents/rag/reader_rol
 # Role of the review API and worker (needs data_platform/ingestion/sql/app_db/004_credit_reviews.sql).
 psql "$APP_DB_ADMIN_URL" -v ON_ERROR_STOP=1 -f ai_platform/agents/review/writer_role.sql \
   -c 'grant credit_agents_reviewer to <review login>'
-# Needs KEDA. The gateway comes first: the agents reach the model and tools only through it.
+# Schema and role of the analytics agent.
+psql "$APP_DB_ADMIN_URL" -v ON_ERROR_STOP=1 -f ai_platform/analytics/schema.sql \
+  -c 'grant credit_analytics to <analytics login>'
+# Needs KEDA. The gateways come first: the agents reach the model and tools only through them. Before using an
+# external model, set its address and name in llm-gateway/config.json; without `llm-external` none is called.
+kubectl apply -k infra/kubernetes/llm-gateway
 kubectl apply -k infra/kubernetes/agent-gateway
 kubectl apply -k infra/kubernetes/agents
 kubectl apply -k infra/kubernetes/agents/worker-pool

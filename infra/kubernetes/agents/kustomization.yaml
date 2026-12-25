@@ -1,4 +1,5 @@
-# Credit agents: MCP tool servers, the review API and worker, and the kagent 1.1 resources. Needs KEDA
+# Credit agents: MCP tool servers, the review API and worker, the analytics API and the kagent 1.1
+# resources. Needs KEDA
 # and ../agent-gateway. Namespaces come from ../namespaces;
 # kagent, its CRDs, Substrate and the kagent-default WorkerPool come from ../../helm/kagent.
 apiVersion: kustomize.config.k8s.io/v1beta1
@@ -8,6 +9,7 @@ resources:
   - credit-mcp.yaml
   - insights-mcp.yaml
   - review.yaml
+  - analytics.yaml
   - networkpolicy.yaml
   - kagent/modelconfig.yaml
   - kagent/remotemcpservers.yaml
@@ -18,6 +20,9 @@ resources:
 images:
   - name: credit-agents
     newName: docker.io/microwave1005/credit-agents
+    newTag: "0.1.0"
+  - name: credit-analytics
+    newName: docker.io/microwave1005/credit-analytics
     newTag: "0.1.0"
 generatorOptions:
   # kagent references ConfigMaps by name and kustomize cannot rewrite names inside custom resources.
@@ -43,6 +48,14 @@ configMapGenerator:
       - LLM_MODEL_REVISION=hf://Qwen/Qwen3-0.6B
       - KAFKA_BOOTSTRAP_SERVERS=credit-kafka-kafka-bootstrap.kafka.svc.cluster.local:9092
       - SCHEMA_REGISTRY_URL=http://schema-registry.kafka.svc.cluster.local:8081
+  - name: credit-analytics-env
+    literals:
+      - LLM_BASE_URL=http://agent-gateway.agent-gateway.svc.cluster.local:8080/analytics/v1
+      - LLM_MODEL=analytics
+      - SEMANTIC_MCP_URL=http://agent-gateway.agent-gateway.svc.cluster.local:8080/mcp/semantic
+      - METABASE_URL=http://metabase.data-platform.svc.cluster.local:3000
+      # The dashboard links an analyst opens.
+      - METABASE_PUBLIC_URL=https://metabase.ducdh.com
   - name: credit-prompts
     files:
       - prompts/safety.md

@@ -40,9 +40,11 @@ Secrets: `clickhouse-credentials` (`CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD`) and
 stay `gold.x`. All identifiers are lower snake case.
 
 - dbt (`dbt-clickhouse`), MetricFlow, Metabase and the snapshot export read and write ClickHouse only.
+- `clickhouse-reader-credentials` (`CLICKHOUSE_READER_USER`, `CLICKHOUSE_READER_PASSWORD`): the read-only account of Metabase
+  and `semantic-mcp`. Every other client uses `clickhouse-credentials`.
 - After dbt and its tests pass, `publish-serving` replaces `serving.metric_daily` in Postgres in one transaction, and
   `feast materialize` loads `gold.feat_applicant_credit` into Redis. The Credit API reads features only through Feast;
-  the MCP servers read Postgres and the Credit API. Neither holds ClickHouse credentials.
+  `credit-mcp` and `insights-mcp` read Postgres and the Credit API and hold no ClickHouse credentials.
 - ClickHouse has no multi-statement transactions. Loads are made repeatable by replacing the batch's partition;
   `ops.ingestion_batches` in Postgres is written last, so an interrupted load is simply rerun.
 - ClickHouse joins fill unmatched columns with defaults (0, '') unless `join_use_nulls = 1`; it is set for every dbt and
@@ -146,7 +148,8 @@ by `event_timestamp`: 70/15/15. Local paths work too (`file://` or a plain path)
 
 ## Agent platform (kagent 1.1, `api.kagent.dev/v1alpha3`, namespace `credit-agents`)
 
-- **LLM:** KServe-hosted vLLM `credit-llm` (Qwen/Qwen3-0.6B), one `ModelConfig`. Reached only through the gateway.
+- **LLM:** KServe-hosted vLLM `credit-llm` (Qwen/Qwen3-0.6B) and, optionally, one external API. Reached only through the
+  gateways, see "Model routing".
 - **Gateway:** `agentgateway` (namespace `agent-gateway`) is the single path for LLM and MCP traffic: caller
   authentication, per-agent tool allow-lists, token and request limits, timeouts, retries, traces. NetworkPolicies block
   every direct path to the model and to the MCP servers.
@@ -163,6 +166,75 @@ by `event_timestamp`: 70/15/15. Local paths work too (`file://` or a plain path)
 - **Evaluation:** `ai_platform/agents/evals` holds golden cases (grounding, tool choice, refusal, prompt injection) and runs in CI
   against recorded or live models.
 
+## Model routing (Bifrost 2.9, namespace `llm-gateway`)
+
+Two gateways, two jobs. `agentgateway` decides **who** may call: caller identity, tool allow-lists, limits. `Bifrost` decides
+**which model** answers: the self-hosted one or the external API. Agents only know agentgateway; only agentgateway may call
+Bifrost; only Bifrost may call a model.
+
+| Traffic class | agentgateway route | Bifrost virtual key | Model name | Goes to |
+|---|---|---|---|---|
+| credit reviews (applicant data) | `/v1/chat/completions` | `credit-review` | `credit-llm` | self-hosted only, **never** an external API, also when the model is down |
+| analytics (aggregates only) | `/analytics/v1/chat/completions` | `analytics` | `analytics` | external API; self-hosted when that fails or has no key |
+
+The virtual key is added by agentgateway per route, so a caller cannot choose its class. Requests with Bifrost's own
+headers (`x-bf-*`, `x-api-key`, `x-goog-api-key`) are refused. Only the self-hosted provider may have a private address. Bifrost reads one `config.json`
+(`source_of_truth: config.json`) with every secret as an `env.` reference; its SQLite store is rebuilt at each start. Request
+and response content is not logged. The external provider is OpenAI-compatible: its URL and model name are in the
+configuration, its key in Secret `llm-external` (`EXTERNAL_LLM_API_KEY`, optional).
+
+## Analytics agent (LangChain and LangGraph, `ai_platform/analytics`)
+
+Answers a business question about the portfolio with governed metrics and, if an analyst approves, publishes a Metabase
+dashboard. Only the LangChain stack: `langchain`, `langgraph`, `langchain-openai`, `langchain-mcp-adapters`,
+`langgraph-checkpoint-postgres`. kagent is not involved.
+
+```text
+question -> scope (-> [clarify] -> scope) -> hypothesize -> plan -> [plan] -> analyse (parallel steps) -> validate -> insight -> [insight]
+         -> propose dashboard -> [publish] -> publish            [x] = a person decides; the run waits in Postgres
+```
+
+- **Roles.** `scope`, `hypothesis`, `planner`, `analyst`, `insight` and `viz` are model calls with their own prompt and a typed
+  output. Orchestration, queries, arithmetic, validation and publishing are code.
+- **Skills.** `ai_platform/analytics/skills/<name>/SKILL.md`. The prompt lists names and descriptions; the text of a strategy
+  is loaded only when it is chosen. Strategies: `trend-driver`, `segment-profile`, `root-cause`, `concentration`. A strategy
+  whose required data is missing is `blocked`, never approximated.
+- **Numbers.** Only from `query_metric`. A plan with an unknown metric, dimension or filter is refused by code. Every number in
+  an insight cites a result cell, and code compares the two.
+- **Validation** uses another query than the analysis (for example the total without grouping). A critical finding sends the
+  step back, at most twice; other findings must appear as limitations. A hypothesis is `support`, `refute` or
+  `inconclusive`; groups under `min_group_size` cannot support one, and nothing is called a cause.
+- **Gates.** `clarify` (only when the question is ambiguous, at most 2 rounds), `plan`, `insight`, `publish`. The analyst's name comes from their token and the time from the clock. The decision
+  names the digest of what was shown; if it changed since, it is refused. The model has no tool that writes. If publishing
+  fails, the run goes back to the `publish` gate with `last_error`; nothing is published without a new approval.
+- **API** `analytics-api` (port 8080): `POST /v1/analyses` `{request_id, question}` → 202; `GET /v1/analyses/{id}`;
+  `POST /v1/analyses/{id}/decisions` `{gate, decision: approve|edit|reject, ref, comment}`. `edit`, and the
+  answer to `clarify`, need a comment (422 without). A repeated decision changes nothing; a stale `ref`, or a `request_id` used
+  for another question, is 409. A run whose worker fails 3 times ends as `stopped`. State: LangGraph checkpoints in schema
+  `analytics` of `app-postgres`, database `credit`; index table `ops.analyses`, decisions `ops.analysis_decisions`.
+
+**`semantic-mcp`** (namespace `data-platform`, port 8080, `POST /mcp`, image `credit-data-platform`, code
+`data_platform/semantic`), read-only, behind agentgateway at `/mcp/semantic`, only for caller `analytics-agent`:
+
+| Tool | Input | Output |
+|---|---|---|
+| `list_metrics` | none | `metrics: [{name, label, description, type, additive, count_metric, dimensions: [{name, kind: time or categorical, grains}]}]`, `data_from`, `data_to` |
+| `query_metric` | `metrics` (1 to 5), `group_by` (0 to 3, e.g. `metric_time__month`, `application__name_income_type`), `filters: [{dimension, op: in or not_in, values}]`, `start_date`, `end_date`, `limit` (at most 1000) | `columns`, `rows`, `row_count`, `sql`, `ran_at`, `suppressed_groups` |
+| `metric_lineage` | `metric` | `model`, `upstream`, `owner`, `description` |
+
+`query_metric` takes names and values, never SQL. Too many rows is the error `limit_exceeded`, never a silent cut. Groups with
+fewer than 5 records are suppressed and counted. `code_gender` is not offered. Results hold aggregates only, so they may go to
+the external model. Suppression covers one answer: comparing several queries can still isolate a few records.
+
+Each metric names in `count_metric` how many records stand behind it, which is what suppression uses: `default_rate` →
+`labelled_application_count`, `avg_credit_income_ratio` → `credit_income_ratio_count`, `late_payment_rate` →
+`installment_count`, cumulative metrics → `cumulative_application_count`, the others → `application_count`. A metric without one
+is not offered. A cumulative metric takes `start_date` only when grouped by time.
+
+**Publishing** uses the Metabase account `analytics-publisher`, which can only write to collection `Analyses`. Metabase and
+`semantic-mcp` read the warehouse as the ClickHouse account `credit_reader`, which may only `SELECT` from `gold` and `stream.bureau_merged`. The dashboard's
+name carries the analysis id, so publishing twice updates one dashboard.
+
 ## Airflow DAG ids
 
 `dp1_landing_to_bronze` → `dp2_bronze_to_gold` (Cosmos dbt + MetricFlow + publish-serving + Feast materialize) → `dp3_training_snapshot`;
@@ -171,7 +243,7 @@ by `event_timestamp`: 70/15/15. Local paths work too (`file://` or a plain path)
 ## Namespaces and exposure
 
 `data-platform` (Airflow, ClickHouse, Postgres `app-postgres`, Redis, Metabase, SeaweedFS), `kafka`, `flink`, `keda`, `agent-gateway`, `openmetadata`, `mlflow`, `credit-serving`,
-`credit-agents`, `kagent`, `monitoring`, `kubeflow`. External traffic uses the Gateway API on Istio
+`credit-agents`, `llm-gateway`, `kagent`, `monitoring`, `kubeflow`. External traffic uses the Gateway API on Istio
 (`Gateway` `platform-gateway` in `platform-ingress`, one `HTTPRoute` per public service; Kafka UI has no login and no route); ingress-nginx is retired.
 Hosts keep the `*.ducdh.com` pattern. No credentials in git: manifests reference Secrets by name.
 Every workload runs non-root with requests, limits and probes.

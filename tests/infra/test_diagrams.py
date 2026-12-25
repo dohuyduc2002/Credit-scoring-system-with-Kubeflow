@@ -20,7 +20,7 @@ IMAGES = ROOT / "docs/architecture/diagrams"
 OVERVIEWS = ("platform_architecture", "data_ml_architecture", "agent_architecture", "streaming_architecture")
 DETAILS = {
     "k8s_agents": ("agents",),
-    "k8s_agent_gateway": ("agent-gateway",),
+    "k8s_agent_gateway": ("agent-gateway", "llm-gateway"),
     "k8s_streaming": ("streaming",),
     "k8s_feast": ("feast",),
     "k8s_ml_serving": ("ml-serving",),
@@ -35,7 +35,7 @@ WORKLOADS = (
     "FlinkDeployment",
     "KafkaConnector",
 )
-EXTERNAL = {"client", "analyst", "ci.github"}
+EXTERNAL = {"client", "analyst", "data_analyst", "external_llm", "ci.github"}
 
 
 def manifests(*components: str) -> list[dict]:
@@ -180,7 +180,13 @@ def arrows(name: str) -> set[tuple[str, str]]:
         ("data_ml_architecture", ["API client", "platform-gateway", "credit-api", "credit-scorer"]),
         ("data_ml_architecture", ["credit-api", "feast-server", "feast-redis"]),
         ("platform_architecture", ["API client", "platform-gateway", "credit-api", "feast-server", "Redis"]),
-        ("platform_architecture", ["kagent agents", "agentgateway", "credit-llm"]),
+        ("platform_architecture", ["kagent agents", "agentgateway", "Bifrost", "credit-llm"]),
+        ("platform_architecture", ["Bifrost", "External LLM API"]),
+        ("platform_architecture", ["analytics-api", "agentgateway", "semantic-mcp", "ClickHouse"]),
+        ("platform_architecture", ["analytics-api", "Metabase"]),
+        ("agent_architecture", ["analytics-api", "agent-gateway", "bifrost", "External LLM API"]),
+        ("agent_architecture", ["agent-gateway", "semantic-mcp", "ClickHouse"]),
+        ("agent_architecture", ["analytics-api", "Metabase"]),
         ("agent_architecture", ["model_monitoring", "ops.drift_reports"]),
         ("agent_architecture", ["rag_policy_ingestion", "rag.document_chunks"]),
         ("agent_architecture", ["credit-review-worker", "agent-gateway", "credit-mcp", "credit-api"]),

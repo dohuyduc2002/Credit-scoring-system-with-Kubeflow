@@ -13,12 +13,15 @@ from collections.abc import Iterable
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-COMPONENTS = ("data", "orchestration", "ml", "features", "streaming", "agents", "integration", "infra")
+COMPONENTS = (
+    "data", "orchestration", "ml", "features", "streaming", "agents", "analytics", "integration", "infra",
+)  # fmt: skip
 IMAGES = {
     "credit-ml": "ai_platform/ml/Dockerfile",
     "credit-scorer": "ai_platform/serving/Dockerfile",
     "credit-api": "ai_platform/inference/Dockerfile",
     "credit-agents": "ai_platform/agents/Dockerfile",
+    "credit-analytics": "ai_platform/analytics/Dockerfile",
     "credit-features": "ai_platform/features/Dockerfile",
     "credit-airflow": "infra/docker/airflow.Dockerfile",
     "credit-data-platform": "infra/docker/data-platform.Dockerfile",
@@ -33,7 +36,8 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("data_platform/metadata/", ("orchestration",)),
     ("data_platform/contracts/", ("data", "ml", "features", "streaming", "integration")),
     ("data_platform/orchestration/", ("orchestration",)),
-    ("data_platform/bi/", ("orchestration",)),
+    # The analytics image copies the Metabase publisher.
+    ("data_platform/bi/", ("orchestration", "analytics")),
     ("data_platform/streaming/", ("streaming", "agents", "orchestration", "integration")),
     ("tests/streaming/", ("streaming", "integration")),
     ("infra/kubernetes/streaming/", ("streaming",)),
@@ -41,10 +45,17 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("tests/data_platform/", ("data", "streaming", "integration")),
     ("tests/orchestration/", ("orchestration",)),
     ("infra/docker/", ("orchestration", "streaming")),
+    ("ai_platform/analytics/", ("analytics",)),
+    ("tests/analytics/", ("analytics",)),
+    # semantic-mcp (data) serves through the agents' HTTP shell; the analytics tests run their fake on it.
+    ("ai_platform/agents/server.py", ("data", "agents", "analytics", "integration")),
+    ("ai_platform/agents/settings.py", ("data", "agents", "analytics", "integration")),
+    ("ai_platform/agents/__init__.py", ("data", "agents", "analytics", "integration")),
     ("ai_platform/agents/", ("agents", "integration")),
     ("tests/agents/", ("agents", "integration")),
     ("infra/kubernetes/agents/", ("agents", "integration")),
     ("infra/kubernetes/agent-gateway/", ("agents", "integration")),
+    ("infra/kubernetes/llm-gateway/", ("agents", "integration")),
     ("infra/helm/kagent/", ("agents",)),
     ("ai_platform/ml/contract.py", ("ml", "features", "orchestration", "integration")),
     ("ai_platform/ml/", ("ml", "orchestration", "integration")),
@@ -52,7 +63,7 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("tests/features/", ("features", "integration")),
     ("ai_platform/serving/", ("ml", "integration")),
     ("ai_platform/inference/", ("ml", "integration")),
-    ("ai_platform/__init__.py", ("ml", "features", "agents", "integration")),
+    ("ai_platform/__init__.py", ("data", "ml", "features", "agents", "analytics", "integration")),
     ("tests/ml/", ("ml",)),
     ("tests/integration/", ("integration",)),
 )

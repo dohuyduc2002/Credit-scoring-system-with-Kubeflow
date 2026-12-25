@@ -61,8 +61,8 @@ def run_dbt_tool(name: str, *args: str, project: Path = DBT_DIR, **variables: st
 
 
 @contextmanager
-def parsed_project() -> Iterator[Callable[..., None]]:
-    """Yield a function that runs `mf` in a freshly parsed private copy of the dbt project.
+def project_copy() -> Iterator[tuple[Path, dict[str, str]]]:
+    """A freshly parsed private copy of the dbt project, and the variables that point dbt at it.
 
     MetricFlow reads <project>/target only, so the copy keeps a concurrent dbt run from swapping
     the manifest, and the installed project may be read-only.
@@ -72,6 +72,13 @@ def parsed_project() -> Iterator[Callable[..., None]]:
         shutil.copytree(DBT_DIR, project, ignore=shutil.ignore_patterns("target", "logs"))
         target = {"DBT_TARGET_PATH": str(project / "target"), "DBT_LOG_PATH": str(project / "logs")}
         run_dbt_tool("dbt", "parse", "--quiet", project=project, **target)
+        yield project, target
+
+
+@contextmanager
+def parsed_project() -> Iterator[Callable[..., None]]:
+    """Yield a function that runs `mf` in a private parsed copy of the dbt project."""
+    with project_copy() as (project, target):
         yield partial(run_dbt_tool, "mf", project=project, **target)
 
 

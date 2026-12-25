@@ -23,7 +23,9 @@ from data_platform.bi.metabase.provision import (
     Metabase,
     MetabaseError,
     ensure_database,
+    ensure_publisher,
     provision,
+    publish_dashboard,
     warehouse_details,
 )
 
@@ -35,9 +37,13 @@ FIELDS = {
     "session": {"username", "password"},
     "database": {"name", "engine", "details"},
     "collection": {"name", "description"},
-    "card": {"name", "collection_id", "display", "visualization_settings", "dataset_query"},
+    "card": {"name", "collection_id", "display", "visualization_settings", "dataset_query",
+             "description", "archived"},
     "dashboard": {"name", "description", "collection_id", "dashcards"},
+    "user": {"email", "first_name", "last_name", "password"},
+    "permissions": {"name", "group_id", "user_id", "revision", "groups"},
 }
+PUBLISHER = ("publisher@example.com", "An0ther-test-password")
 
 
 class FakeMetabase:
@@ -47,11 +53,60 @@ class FakeMetabase:
         self.objects: dict[str, dict[int, dict]] = {
             kind: {} for kind in ("database", "collection", "card", "dashboard")
         }
+        self.users: dict[int, dict] = {}
+        self.groups = {1: "All Users", 2: "Administrators"}
+        self.members: dict[str, list] = {}
+        # A fresh instance: everybody may write everywhere and query every database.
+        self.graphs = {
+            "collection": {"revision": 1, "groups": {"1": {"root": "write"}}},
+            "data": {"revision": 0, "groups": {"1": {}}},
+        }
+        self.writes: list[str] = []
+
+    def permissions(self, method: str, path: str, body: dict):
+        if path == "/api/permissions/group":
+            if method == "POST":
+                new_id = next(self.ids) + 2
+                self.groups[new_id] = body["name"]
+                return 200, {"id": new_id}
+            return 200, [{"id": i, "name": name} for i, name in self.groups.items()]
+        if path == "/api/permissions/membership":
+            if method == "POST":
+                self.members.setdefault(str(body["user_id"]), []).append(body)
+            return 200, self.members
+        graph = self.graphs["collection" if "collection" in path else "data"]
+        if method == "PUT":
+            assert body["revision"] == graph["revision"], "stale permission graph"
+            graph["revision"] += 1
+            self.writes.append(path)
+            for group, rights in body["groups"].items():
+                current = graph["groups"].setdefault(group, {})
+                current.update(rights)
+                # Metabase omits "none" collections from what it returns.
+                for key in [k for k, v in current.items() if v == "none"]:
+                    del current[key]
+        elif "collection" in path:
+            everyone = graph["groups"]["1"]
+            for collection_id in self.objects["collection"]:
+                everyone.setdefault(str(collection_id), "write")
+        return 200, json.loads(json.dumps(graph))
+
+    def user(self, method: str, path: str, body: dict):
+        if method == "POST":
+            new_id = next(self.ids)
+            self.users[new_id] = {"is_superuser": False, "is_active": True, "password": None} | body
+            return 200, {"id": new_id}
+        if method == "PUT":
+            self.users[int(path.split("/")[3])]["password"] = body["password"]
+            self.writes.append(path)
+            return 204, None
+        return 200, {"data": [{"id": i, **u} for i, u in self.users.items()]}
 
     def handle(self, method: str, path: str, body: dict, authorised: bool):
         path, _, _query = path.partition("?")
         if method in ("POST", "PUT"):
-            unknown = set(body) - FIELDS[path.split("/")[2]]
+            kind = "permissions" if path.endswith("/graph") else path.split("/")[2]
+            unknown = set(body) - FIELDS[kind]
             if unknown:
                 return 400, {"errors": sorted(unknown)}
         if path == "/api/health":
@@ -64,17 +119,22 @@ class FakeMetabase:
             self.password = body["user"]["password"]
             return 200, {"id": "session-1"}
         if path == "/api/session":
-            ok = body["password"] == self.password
+            known = {u["email"]: u["password"] for u in self.users.values()}
+            ok = body["password"] == known.get(body["username"], self.password)
             return (200, {"id": "session-1"}) if ok else (401, {})
         if not authorised:
             return 401, {}
+        if path.startswith(("/api/permissions/", "/api/collection/graph")):
+            return self.permissions(method, path, body)
+        if path == "/api/user" or path.startswith("/api/user/"):
+            return self.user(method, path, body)
         if match := re.fullmatch(r"/api/collection/(\d+)/items", path):
             collection_id = int(match[1])
             data = [
-                {"id": i, "name": o["name"], "model": kind}
+                {"id": i, "name": o["name"], "model": kind, "description": o.get("description")}
                 for kind in ("card", "dashboard")
                 for i, o in self.objects[kind].items()
-                if o["collection_id"] == collection_id
+                if o["collection_id"] == collection_id and not o.get("archived")
             ]
             return 200, {"data": data}
         kind, _, object_id = path.removeprefix("/api/").partition("/")
@@ -180,15 +240,22 @@ def test_dashcards_do_not_overlap_and_fit_the_grid():
         cells |= area
 
 
-def test_warehouse_connection_comes_from_the_clickhouse_environment(monkeypatch):
+def test_metabase_signs_in_to_the_warehouse_with_the_reader_account(monkeypatch):
     for name, value in {
         "CLICKHOUSE_HOST": "clickhouse",
-        "CLICKHOUSE_USER": "bi",
-        "CLICKHOUSE_PASSWORD": "x",
+        "CLICKHOUSE_USER": "owner",
+        "CLICKHOUSE_PASSWORD": "y",
+        "CLICKHOUSE_READER_USER": "bi",
+        "CLICKHOUSE_READER_PASSWORD": "x",
     }.items():
         monkeypatch.setenv(name, value)
     monkeypatch.delenv("CLICKHOUSE_PORT", raising=False)
     assert warehouse_details() == WAREHOUSE | {"ssl": False}
+    assert warehouse_details("CLICKHOUSE")["user"] == "owner"
+    # Never the owner's account by default.
+    monkeypatch.delenv("CLICKHOUSE_READER_PASSWORD")
+    with pytest.raises(KeyError):
+        warehouse_details()
 
 
 def test_gold_is_created_before_metabase_connects():
@@ -213,3 +280,92 @@ def test_gold_is_created_before_metabase_connects():
         server.shutdown()
         server.server_close()
     assert received == [("CREATE DATABASE IF NOT EXISTS gold", "bi")]
+
+
+DATABASE = SPEC["database"]
+
+
+def admin(fake: FakeMetabase) -> Metabase:
+    run(fake)
+    client = Metabase(fake.url)
+    client.sign_in("admin@example.com", PASSWORD)
+    return client
+
+
+def analysis(name: str, *cards: str) -> dict:
+    return {
+        "database": DATABASE,
+        "collection": {"name": "Analyses"},
+        "dashboard": {"name": name, "description": "approved"},
+        "questions": [
+            {"name": card, "display": "table", "position": [0, 6 * i, 6, 3], "sql": f"SELECT {i}"}
+            for i, card in enumerate(cards)
+        ],
+    }
+
+
+def test_publisher_may_only_curate_analyses(fake):
+    client = admin(fake)
+    ensure_publisher(client, DATABASE, *PUBLISHER)
+    collections = {o["name"]: str(i) for i, o in fake.objects["collection"].items()}
+    analyses, risk = collections["Analyses"], collections["Credit risk"]
+    [group] = [str(i) for i, name in fake.groups.items() if name == "analytics-publisher"]
+    graph = fake.graphs["collection"]["groups"]
+    assert graph[group] == {analyses: "write"}
+    # "All Users" adds to what the publisher may do, so it only reads.
+    assert graph["1"] == {"root": "read", risk: "read", analyses: "read"}
+    [database_id] = map(str, fake.objects["database"])
+    data = fake.graphs["data"]["groups"][group]
+    assert data[database_id]["create-queries"] == "query-builder-and-native"
+    [user] = fake.users.values()
+    assert user["password"] == PUBLISHER[1] and not user["is_superuser"]
+    assert [m["group_id"] for m in fake.members[str(next(iter(fake.users)))]] == [int(group)]
+
+
+def test_publisher_setup_is_idempotent_and_follows_a_new_password(fake):
+    client = admin(fake)
+    ensure_publisher(client, DATABASE, *PUBLISHER)
+    writes, members = list(fake.writes), json.dumps(fake.members)
+    ensure_publisher(client, DATABASE, *PUBLISHER)
+    assert fake.writes == writes and json.dumps(fake.members) == members
+    assert len(fake.users) == 1 and names(fake, "collection") == ["Analyses", "Credit risk"]
+    ensure_publisher(client, DATABASE, PUBLISHER[0], "Rotated-pass-1")
+    assert [u["password"] for u in fake.users.values()] == ["Rotated-pass-1"]
+
+
+def test_an_administrator_is_never_turned_into_the_publisher(fake):
+    client = admin(fake)
+    fake.users[99] = {"email": PUBLISHER[0], "is_superuser": True, "is_active": True,
+                      "password": "x"}  # fmt: skip
+    with pytest.raises(MetabaseError, match="administrator"):
+        ensure_publisher(client, DATABASE, *PUBLISHER)
+
+
+def test_publishing_twice_updates_one_dashboard(fake):
+    client = admin(fake)
+    ensure_publisher(client, DATABASE, *PUBLISHER)
+    spec = analysis("Risk [a1]", "By income", "By contract")
+    first = publish_dashboard(client, spec, DATABASE, "Analyses")
+    before = json.dumps(fake.objects, sort_keys=True)
+    assert publish_dashboard(client, spec, DATABASE, "Analyses") == first
+    assert json.dumps(fake.objects, sort_keys=True) == before
+    assert first["url_path"] == f"/dashboard/{first['dashboard_id']}"
+    assert len(first["card_ids"]) == 2
+    # Another analysis with the same card titles gets cards of its own.
+    other = publish_dashboard(client, analysis("Risk [a2]", "By income"), DATABASE, "Analyses")
+    assert not set(other["card_ids"]) & set(first["card_ids"])
+    # A card dropped from the spec leaves the dashboard and is archived.
+    again = publish_dashboard(client, analysis("Risk [a1]", "By income"), DATABASE, "Analyses")
+    assert again["card_ids"] == first["card_ids"][:1]
+    assert fake.objects["card"][first["card_ids"][1]]["archived"]
+    assert not fake.objects["card"][other["card_ids"][0]].get("archived")
+
+
+@pytest.mark.parametrize(
+    ("database", "collection", "message"),
+    [("Nowhere", "Analyses", "no database"), (DATABASE, "Nowhere", "no collection")],
+)
+def test_publishing_needs_the_database_and_collection(fake, database, collection, message):
+    client = admin(fake)
+    with pytest.raises(MetabaseError, match=message):
+        publish_dashboard(client, analysis("x", "y"), database, collection)

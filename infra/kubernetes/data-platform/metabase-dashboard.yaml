@@ -23,8 +23,11 @@ spec:
           command: [python, -m, data_platform.bi.metabase.provision]
           envFrom:
             - configMapRef: {name: platform-env}
+            # The owner creates the database `gold`; Metabase itself connects as the reader.
             - secretRef: {name: clickhouse-credentials}
+            - secretRef: {name: clickhouse-reader-credentials}
             - secretRef: {name: metabase-admin}
+            - secretRef: {name: metabase-publisher}
           resources:
             requests: {cpu: 50m, memory: 128Mi}
             limits: {cpu: 500m, memory: 256Mi}

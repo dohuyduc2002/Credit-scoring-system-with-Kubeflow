@@ -10,7 +10,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 INFRA="$ROOT/infra"
 PROFILE_NS=kubeflow-user-example-com
 STEPS=(namespaces keda secrets kubeflow gateway monitoring storage databases features
-  strimzi flink streaming airflow mlflow openmetadata serving agents)
+  strimzi flink streaming airflow mlflow openmetadata serving llm-gateway agents)
 
 # version <key>: the value of a two-space-indented key in versions.yaml.
 version() {
@@ -74,11 +74,15 @@ secretkey=$(random)
 END
   secret kubeflow katib-mysql-secrets <<<"MYSQL_ROOT_PASSWORD=$(random)"
 
-  # ClickHouse (users.xml defines the account "credit"), the application database owner and
-  # the other services' database logins.
+  # ClickHouse (users.xml defines the account "credit", reader.xml the read-only "credit_reader"), the
+  # application database owner and the other services' database logins.
   secret data-platform clickhouse-credentials <<END
 CLICKHOUSE_USER=credit
 CLICKHOUSE_PASSWORD=$(random)
+END
+  secret data-platform clickhouse-reader-credentials <<END
+CLICKHOUSE_READER_USER=credit_reader
+CLICKHOUSE_READER_PASSWORD=$(random)
 END
   secret data-platform app-db-credentials <<END
 APP_DB_USER=credit
@@ -97,6 +101,7 @@ OPENMETADATA_DB_PASSWORD=$(random)
 AGENTS_DB_PASSWORD=$(random)
 DEBEZIUM_DB_PASSWORD=$(random)
 REVIEW_DB_PASSWORD=$(random)
+ANALYTICS_DB_PASSWORD=$(random)
 FEAST_DB_PASSWORD=$(random)
 KAGENT_OWNER_PASSWORD=$(random)
 KAGENT_READWRITE_PASSWORD=$(random)
@@ -174,6 +179,16 @@ END
 METABASE_ADMIN_EMAIL=${METABASE_ADMIN_EMAIL:-admin@example.com}
 METABASE_ADMIN_PASSWORD=$(random 16)-Aa1
 END
+  # The Metabase account the analytics agent publishes with: the provisioning job creates it,
+  # analytics-api signs in with it. Metabase's password rule, as above.
+  secret data-platform metabase-publisher <<END
+METABASE_PUBLISHER_EMAIL=${METABASE_PUBLISHER_EMAIL:-analytics-publisher@example.com}
+METABASE_PUBLISHER_PASSWORD=$(random 16)-Aa1
+END
+  secret credit-agents metabase-publisher <<END
+METABASE_PUBLISHER_EMAIL=$(read_key data-platform metabase-publisher METABASE_PUBLISHER_EMAIL)
+METABASE_PUBLISHER_PASSWORD=$(read_key data-platform metabase-publisher METABASE_PUBLISHER_PASSWORD)
+END
   # OpenMetadata's ingestion-bot token, available after its first start.
   if [[ -n ${OPENMETADATA_JWT_TOKEN:-} ]]; then
     secret data-platform openmetadata-bot <<<"token=$OPENMETADATA_JWT_TOKEN"
@@ -231,6 +246,26 @@ END
 APP_DB_USER=credit_review
 APP_DB_PASSWORD=$(read_key data-platform app-db-passwords REVIEW_DB_PASSWORD)
 END
+  secret credit-agents credit-analytics-app-db <<END
+APP_DB_USER=analytics
+APP_DB_PASSWORD=$(read_key data-platform app-db-passwords ANALYTICS_DB_PASSWORD)
+END
+  secret credit-agents credit-analytics-auth <<<"ANALYTICS_ANALYST_TOKENS={\"${ANALYTICS_ANALYST:-analyst}\":\"$(random)\"}"
+  secret data-platform semantic-mcp-auth <<<"token=$(random)"
+
+  # Bifrost's virtual keys name the traffic class; only agentgateway holds them.
+  ensure_namespace llm-gateway
+  secret llm-gateway bifrost-secrets <<END
+BIFROST_KEY_REVIEW=sk-bf-$(random)
+BIFROST_KEY_ANALYTICS=sk-bf-$(random)
+BIFROST_ADMIN_USERNAME=admin
+BIFROST_ADMIN_PASSWORD=$(random 16)-Aa1
+BIFROST_ENCRYPTION_KEY=$(random 32)
+END
+  # Optional: without it the analytics agent uses the self-hosted model.
+  if [[ -n ${EXTERNAL_LLM_API_KEY:-} ]]; then
+    secret llm-gateway llm-external <<<"EXTERNAL_LLM_API_KEY=$EXTERNAL_LLM_API_KEY"
+  fi
   secret credit-agents credit-review-auth <<<"REVIEW_ANALYST_TOKENS={\"${REVIEW_ANALYST:-analyst}\":\"$(random)\"}"
 
   # agent-gateway checks each caller's key; the callers get their copy from its Secret.
@@ -243,9 +278,13 @@ AGW_KEY_RISK_ANALYST=$(random)
 AGW_KEY_POLICY_SPECIALIST=$(random)
 AGW_KEY_MONITORING_SPECIALIST=$(random)
 AGW_KEY_REVIEW_SERVICE=$(random)
+AGW_KEY_ANALYTICS_AGENT=$(random)
+SEMANTIC_MCP_TOKEN=$(read_key data-platform semantic-mcp-auth token)
+BIFROST_KEY_REVIEW=$(read_key llm-gateway bifrost-secrets BIFROST_KEY_REVIEW)
+BIFROST_KEY_ANALYTICS=$(read_key llm-gateway bifrost-secrets BIFROST_KEY_ANALYTICS)
 END
   local agent key
-  for agent in coordinator review-service; do
+  for agent in coordinator review-service analytics-agent; do
     key=$(gateway_key "$agent")
     secret credit-agents "gateway-key-$agent" <<<"apiKey=$key"
   done
@@ -376,6 +415,13 @@ step_openmetadata() {
 
 step_serving() { kubectl apply -k "$INFRA/kubernetes/ml-serving"; }
 
+# The model router behind agentgateway. The external API stays unused until its URL and model name
+# are set in llm-gateway/config.json and Secret llm-external holds its key.
+step_llm-gateway() {
+  kubectl apply -k "$INFRA/kubernetes/llm-gateway"
+  kubectl rollout status deployment/bifrost -n llm-gateway --timeout=10m
+}
+
 # app_psql <database> [psql args...], SQL on stdin, as the database owner.
 app_psql() {
   local database=$1
@@ -442,6 +488,8 @@ step_agents() {
   app_psql credit -c 'GRANT credit_agents_reader TO credit_agents'
   app_psql credit <"$ROOT/ai_platform/agents/review/writer_role.sql"
   app_psql credit -c 'GRANT credit_agents_reviewer TO credit_review'
+  app_psql credit <"$ROOT/ai_platform/analytics/schema.sql"
+  app_psql credit -c 'GRANT credit_analytics TO analytics'
   kubectl exec -n data-platform deployment/airflow-scheduler -c scheduler -- \
     sh -c 'airflow dags unpause rag_policy_ingestion && airflow dags trigger rag_policy_ingestion'
 

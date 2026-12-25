@@ -94,9 +94,9 @@ spec:
             matchLabels: {kubernetes.io/metadata.name: istio-system}
         - namespaceSelector:
             matchLabels: {kubernetes.io/metadata.name: monitoring}
-        # The only caller of the model: authentication and limits are enforced there.
+        # The only caller of the model; agentgateway, the only caller of it, enforces who may ask.
         - namespaceSelector:
-            matchLabels: {kubernetes.io/metadata.name: agent-gateway}
+            matchLabels: {kubernetes.io/metadata.name: llm-gateway}
   egress:
     - to:
         - namespaceSelector:
@@ -124,6 +124,6 @@ spec:
         - namespaceSelector:
             matchLabels: {kubernetes.io/metadata.name: credit-serving}
         - namespaceSelector:
-            matchLabels: {kubernetes.io/metadata.name: agent-gateway}
+            matchLabels: {kubernetes.io/metadata.name: llm-gateway}
       ports:
         - {protocol: TCP, port: 8080}

@@ -1,7 +1,8 @@
 # agentgateway in standalone mode: the released binary with config.yaml, which tests/agents runs as is.
 # It needs no CRDs or controller. Secret agent-gateway-secrets is created outside git, with SESSION_KEY
 # (64 hex characters), CREDIT_MCP_TOKEN, INSIGHTS_MCP_TOKEN and AGW_KEY_{COORDINATOR, RISK_ANALYST,
-# POLICY_SPECIALIST, MONITORING_SPECIALIST, REVIEW_SERVICE}.
+# POLICY_SPECIALIST, MONITORING_SPECIALIST, REVIEW_SERVICE, ANALYTICS_AGENT}, SEMANTIC_MCP_TOKEN and
+# BIFROST_KEY_{REVIEW, ANALYTICS} (Bifrost's virtual keys, added per route).
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: agent-gateway

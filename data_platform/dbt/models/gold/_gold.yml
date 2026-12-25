@@ -78,6 +78,9 @@ models:
           - XNA
 - name: fct_applications
   semantic_model: true
+  config:
+    meta:
+      owner: data-platform
   agg_time_dimension: application_date
   metrics:
   - name: application_count
@@ -87,29 +90,65 @@ models:
     agg: count
     expr: sk_id_curr
   - name: default_rate
+    config:
+      meta:
+        count_metric: labelled_application_count
     description: Share of labelled applications that defaulted.
     label: Default rate
     type: simple
     agg: average
     expr: target
   - name: total_credit_amount
+    config:
+      meta:
+        count_metric: application_count
     description: Credit amount applied for.
     label: Total credit amount
     type: simple
     agg: sum
     expr: amt_credit
   - name: avg_credit_income_ratio
+    config:
+      meta:
+        count_metric: credit_income_ratio_count
     description: Mean credit to income ratio.
     label: Avg credit income ratio
     type: simple
     agg: average
     expr: credit_income_ratio
+  # The counts behind the averages and the running total: semantic-mcp suppresses small groups by them.
+  - name: labelled_application_count
+    description: Applications with a known repayment outcome.
+    label: Labelled application count
+    type: simple
+    agg: count
+    expr: target
+  - name: credit_income_ratio_count
+    description: Applications with a credit to income ratio.
+    label: Credit income ratio count
+    type: simple
+    agg: count
+    expr: credit_income_ratio
+  - name: cumulative_application_count
+    config:
+      meta:
+        count_metric: cumulative_application_count
+    description: Running total of applications.
+    label: Cumulative application count
+    type: cumulative
+    input_metric: application_count
   - name: cumulative_credit_amount
+    config:
+      meta:
+        count_metric: cumulative_application_count
     description: Running total of credit applied for.
     label: Cumulative credit amount
     type: cumulative
     input_metric: total_credit_amount
   - name: avg_credit_amount
+    config:
+      meta:
+        count_metric: application_count
     description: Credit amount per application.
     label: Avg credit amount
     type: ratio
@@ -206,13 +245,25 @@ models:
     data_type: DateTime64(6, 'UTC')
 - name: fct_installments
   semantic_model: true
+  config:
+    meta:
+      owner: data-platform
   agg_time_dimension: due_date
   metrics:
   - name: late_payment_rate
+    config:
+      meta:
+        count_metric: installment_count
     description: Share of paid instalments paid after the due date.
     label: Late payment rate
     type: simple
     agg: average
+    expr: is_late
+  - name: installment_count
+    description: Instalments with a recorded payment date, the rows behind late_payment_rate.
+    label: Paid instalment count
+    type: simple
+    agg: count
     expr: is_late
   columns:
   - name: installment_row_id

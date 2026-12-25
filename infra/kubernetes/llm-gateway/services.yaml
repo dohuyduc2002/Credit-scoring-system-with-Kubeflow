@@ -1,0 +1,22 @@
+# No HTTPRoute: the admin UI is reached with kubectl port-forward.
+apiVersion: v1
+kind: Service
+metadata:
+  name: bifrost
+  labels: {app.kubernetes.io/name: bifrost}
+spec:
+  selector: {app.kubernetes.io/name: bifrost}
+  ports:
+    - {name: http, port: 8080, targetPort: http}
+---
+# /metrics is exempt from the admin login (client.whitelisted_routes); the NetworkPolicy limits who
+# reaches it.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: bifrost
+spec:
+  selector:
+    matchLabels: {app.kubernetes.io/name: bifrost}
+  endpoints:
+    - {port: http, interval: 30s}

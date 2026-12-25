@@ -1,0 +1,27 @@
+# Bifrost: the only caller of a model. agentgateway decides who may call; Bifrost decides which model
+# answers, from config.json, which tests/agents runs on the released binary.
+#
+# Created outside git (infra/install.sh secrets):
+#   Secret bifrost-secrets: BIFROST_KEY_REVIEW and BIFROST_KEY_ANALYTICS (virtual keys, "sk-bf-..."),
+#     BIFROST_ADMIN_USERNAME, BIFROST_ADMIN_PASSWORD, BIFROST_ENCRYPTION_KEY.
+#   Secret llm-external (optional): EXTERNAL_LLM_API_KEY. Without it analytics uses the self-hosted model.
+# Before using an external API, set its base URL (providers.external.network_config.base_url, without
+# /v1) and model name (providers.external.keys[0].aliases.analytics) in config.json: Bifrost takes no
+# env reference for either.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: llm-gateway
+resources:
+  - deployment.yaml
+  - services.yaml
+  - networkpolicy.yaml
+images:
+  - name: bifrost
+    newName: docker.io/maximhq/bifrost
+    newTag: v2.9.2
+    digest: sha256:1d0a243bf1d1c3e52c4673e0b8a0fca937774c3172e46023d1b5865cde76352e
+configMapGenerator:
+  - name: bifrost-config
+    files:
+      - config.json
+      - empty.json

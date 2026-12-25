@@ -27,6 +27,10 @@ ALL = list(changed.COMPONENTS)
          ["credit-features", "credit-airflow"]),
         (["data_platform/streaming/flink/job.py"], ["orchestration", "streaming", "agents", "integration", "infra"],
          ["credit-airflow", "credit-data-platform", "credit-streaming", "credit-flink-job"]),
+        (["ai_platform/agents/settings.py"], ["data", "agents", "analytics", "integration", "infra"],
+         ["credit-agents", "credit-airflow", "credit-data-platform"]),
+        (["ai_platform/analytics/graph.py"], ["analytics", "infra"], ["credit-analytics", "credit-airflow"]),
+        (["infra/kubernetes/llm-gateway/config.json"], ["agents", "integration", "infra"], []),
         (["README.md"], ["infra"], []),
         (["versions.yaml"], ALL, []),
     ],
@@ -39,7 +43,7 @@ def test_changes_select_suites_and_images(paths, components, images):
 def test_targets_with_real_servers_fail_when_a_test_is_skipped(tmp_path):
     makefile = (ROOT / "Makefile").read_text()
     for target in ("test-data", "test-orchestration", "test-features", "test-streaming", "test-agents",
-                   "test-integration"):
+                   "test-analytics", "test-integration"):
         recipe = re.search(rf"^{target}:.*\n((?:\t.*\n)+)", makefile, re.MULTILINE)[1]
         assert recipe.rstrip().endswith("$(NO_SKIPS)"), target
     (tmp_path / "Makefile").write_text(

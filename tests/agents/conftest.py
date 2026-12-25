@@ -19,6 +19,7 @@ import psycopg
 import pytest
 import uvicorn
 import yaml
+from mcp.server.mcpserver import MCPServer
 from opentelemetry import trace
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceResponse
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2_grpc import (
@@ -42,8 +43,9 @@ from ai_platform.agents.review.config import prompt_revision
 from ai_platform.agents.review.evidence import EvidenceSource
 from ai_platform.agents.review.service import ReviewService
 from ai_platform.agents.review.store import ReviewStore
-from ai_platform.agents.server import build_app
+from ai_platform.agents.server import add_tool, build_app
 from fake_agent import PATH, Agent, agent_app
+from llm_gateway import VIRTUAL_KEYS, start_bifrost
 
 TOKEN = "test-token-0123456789"
 
@@ -241,7 +243,14 @@ def servers(app_db, credit_api, run_server):
 
 PROMPTS = Path(__file__).resolve().parents[2] / "infra/kubernetes/agents/prompts"
 GATEWAY_CONFIG = Path(__file__).resolve().parents[2] / "infra/kubernetes/agent-gateway/config.yaml"
-CALLERS = ("COORDINATOR", "RISK_ANALYST", "POLICY_SPECIALIST", "MONITORING_SPECIALIST", "REVIEW_SERVICE")
+CALLERS = (
+    "COORDINATOR",
+    "RISK_ANALYST",
+    "POLICY_SPECIALIST",
+    "MONITORING_SPECIALIST",
+    "REVIEW_SERVICE",
+    "ANALYTICS_AGENT",
+)
 KEYS = {name: f"gateway-key-{name.lower()}-0123456789" for name in CALLERS}
 
 
@@ -269,6 +278,9 @@ class Gateway:
     keys: dict[str, str]
     collector: Collector
     log: Path
+    # The external API behind Bifrost; `model` is the self-hosted one.
+    external: ScriptedModel
+    bifrost_url: str
 
     def mcp(self, route: str) -> str:
         return f"{self.url}/mcp/{route}"
@@ -281,11 +293,26 @@ def model():
     scripted.close()
 
 
+def semantic_stub() -> MCPServer:
+    """The three tools of semantic-mcp (contract), without a warehouse: the gateway's rules are under test."""
+    server = MCPServer("semantic-mcp")
+    for name in ("list_metrics", "query_metric", "metric_lineage"):
+
+        def tool(name: str = name) -> dict:
+            return {"tool": name}
+
+        tool.__name__ = name
+        add_tool(server, tool, name)
+    return server
+
+
 @pytest.fixture
-def start_gateway(servers, model, tmp_path):
+def start_gateway(servers, model, run_server, tmp_path):
     """Run the released agentgateway binary with the deployed configuration.
 
-    `edit` changes the parsed configuration (to shrink limits); `env` overrides upstreams and timeouts.
+    Model calls go on to the released Bifrost binary with its deployed configuration, then to `model`
+    (self-hosted) or `gateway.external`. `edit` changes the parsed configuration (to shrink limits);
+    `env` overrides upstreams and timeouts; `bifrost` passes arguments to start_bifrost.
     """
     binary = os.environ.get("AGENTGATEWAY_BIN") or shutil.which("agentgateway")
     if not binary:
@@ -293,14 +320,20 @@ def start_gateway(servers, model, tmp_path):
             "set AGENTGATEWAY_BIN to the agentgateway 1.8.1 release binary (see tests/agents/README.md)"
         )
     started: list[tuple[subprocess.Popen, Collector]] = []
+    llm_gateways: list[tuple[subprocess.Popen, ScriptedModel]] = []
 
-    def start(edit=None, **env) -> Gateway:
+    def start(edit=None, bifrost=None, **env) -> Gateway:
         path = GATEWAY_CONFIG
         if edit:
             config = yaml.safe_load(path.read_text())
             edit(config)
             path = tmp_path / "gateway.yaml"
             path.write_text(yaml.safe_dump(config, sort_keys=False))
+        external = ScriptedModel()
+        llm_process, llm_url = start_bifrost(
+            tmp_path / f"bifrost-{len(llm_gateways)}", free_port(), model.url, external.url, **(bifrost or {})
+        )
+        llm_gateways.append((llm_process, external))
         collector = Collector()
         port, stats, readiness, admin = (free_port() for _ in range(4))
         environment = {
@@ -312,8 +345,12 @@ def start_gateway(servers, model, tmp_path):
             "OTLP_HOST": collector.url.removeprefix("http://"),
             "SESSION_KEY": "0123456789abcdef" * 4,
             "OTEL_BSP_SCHEDULE_DELAY": "200",
-            "LLM_HOST": model.url.removeprefix("http://"),
+            "LLM_HOST": llm_url.removeprefix("http://"),
             "LLM_TIMEOUT": "20s",
+            "ANALYTICS_LLM_TIMEOUT": "20s",
+            "SEMANTIC_MCP_URL": f"{run_server(build_app(semantic_stub(), TOKEN, lambda: None))}/mcp",
+            "SEMANTIC_MCP_TOKEN": TOKEN,
+            **VIRTUAL_KEYS,
             "MCP_TIMEOUT": "10s",
             "CREDIT_MCP_URL": f"{servers['credit-mcp']}/mcp",
             "INSIGHTS_MCP_URL": f"{servers['insights-mcp']}/mcp",
@@ -336,13 +373,18 @@ def start_gateway(servers, model, tmp_path):
                     break
             except httpx.TransportError:
                 time.sleep(0.05)
-        return Gateway(f"http://127.0.0.1:{port}", f"http://127.0.0.1:{stats}", KEYS, collector, log)
+        url, stats_url = f"http://127.0.0.1:{port}", f"http://127.0.0.1:{stats}"
+        return Gateway(url, stats_url, KEYS, collector, log, external, llm_url)
 
     yield start
     for process, collector in started:
         process.terminate()
         process.wait(timeout=20)
         collector.server.stop(None)
+    for process, external in llm_gateways:
+        process.terminate()
+        process.wait(timeout=30)
+        external.close()
 
 
 @pytest.fixture

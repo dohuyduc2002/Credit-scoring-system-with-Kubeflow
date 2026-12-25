@@ -17,6 +17,9 @@ agents:
   kagent_api: api.kagent.dev/v1alpha3
   substrate: "1.1.0"
   agentgateway: "1.8.1"
+  bifrost: "2.9.2"                 # LLM router, docker.io/maximhq/bifrost
+  langchain: "1.7.1"               # ai_platform/analytics
+  langgraph: "1.3.6"
   keda: "2.21.2"
 data_platform:
   airflow: "3.4.1"

@@ -13,6 +13,7 @@ diagram:
     files: {name: "Home Credit files|batch landing", type: diagrams.programming.language.Python, ref: "path:data_platform/generation"}
     client: {name: "API client", type: diagrams.onprem.client.User, ref: external}
     analyst: {name: "Credit analyst|makes the decision", type: diagrams.onprem.client.User, ref: external}
+    external_llm: {name: "External LLM API|analytics only", type: diagrams.onprem.network.Internet, ref: external}
   clusters:
     kafka:
       <<: *namespace
@@ -39,10 +40,11 @@ diagram:
         dp1: {name: "Airflow: load|landing to bronze", type: diagrams.onprem.workflow.Airflow, ref: "dag:dp1_landing_to_bronze", shown_as: landing to bronze}
         clickhouse: {name: "ClickHouse|bronze, silver, gold,|stream", type: diagrams.onprem.database.Clickhouse, ref: "k8s:StatefulSet/clickhouse"}
         dbt: {name: "dbt + MetricFlow|batch ELT, run by Airflow", type: diagrams.onprem.analytics.Dbt, ref: "dag:dp2_bronze_to_gold", shown_as: dbt}
+        semantic: {name: "semantic-mcp|governed metrics", type: diagrams.k8s.compute.Deployment, ref: "k8s:Deployment/semantic-mcp"}
         metabase: {name: "Metabase", type: diagrams.onprem.analytics.Metabase, ref: "k8s:Deployment/metabase"}
+        catalog: {name: "Airflow: catalog|metadata ingestion", type: diagrams.onprem.workflow.Airflow, ref: "dag:openmetadata_ingestion", shown_as: metadata ingestion}
         dp3: {name: "Airflow: snapshot|training data", type: diagrams.onprem.workflow.Airflow, ref: "dag:dp3_training_snapshot", shown_as: snapshot}
         materialize: {name: "Feast materialize|run by Airflow", type: diagrams.onprem.workflow.Airflow, ref: "dag:dp2_bronze_to_gold.materialize_features"}
-        catalog: {name: "Airflow: catalog|metadata ingestion", type: diagrams.onprem.workflow.Airflow, ref: "dag:openmetadata_ingestion", shown_as: metadata ingestion}
         writer: {name: "feature-writer", type: diagrams.k8s.compute.Deployment, ref: "k8s:Deployment/feature-writer"}
         push: {name: "feast-push|write only", type: diagrams.k8s.compute.Deployment, ref: "k8s:Deployment/feast-push"}
         redis: {name: "Redis|Feast online store", type: diagrams.onprem.inmemory.Redis, ref: "k8s:StatefulSet/feast-redis", shown_as: Redis}
@@ -73,6 +75,11 @@ diagram:
       name: platform-ingress
       nodes:
         istio: {name: "platform-gateway|Gateway API, Istio", type: diagrams.onprem.network.Istio, ref: "k8s:Gateway/platform-gateway"}
+    llm_gateway:
+      <<: *namespace
+      name: llm-gateway
+      nodes:
+        bifrost: {name: "Bifrost|self-hosted or|external model", type: diagrams.k8s.compute.Deployment, ref: "k8s:Deployment/bifrost", shown_as: Bifrost}
     gateway:
       <<: *namespace
       name: agent-gateway
@@ -85,6 +92,7 @@ diagram:
         worker: {name: "credit-review-worker|one review per alert", type: diagrams.k8s.compute.Deployment, ref: "k8s:Deployment/credit-review-worker"}
         review_api: {name: "credit-review-api", type: diagrams.k8s.compute.Deployment, ref: "k8s:Deployment/credit-review-api"}
         coordinator: {name: "kagent agents|coordinator and|3 specialists", icon: docs/architecture/diagrams/icons/kagent.png, ref: "k8s:Agent/credit-coordinator", shown_as: coordinator}
+        analytics: {name: "analytics-api|analytics agent", type: diagrams.k8s.compute.Deployment, ref: "k8s:Deployment/analytics-api"}
         mcp: {name: "credit-mcp,|insights-mcp|MCP tools", type: diagrams.k8s.compute.Deployment, ref: "k8s:Deployment/credit-mcp"}
 
   # Blue: batch. Orange: streaming. Purple: model lifecycle. Green: online requests. Red: agents. Grey: operations.
@@ -94,11 +102,11 @@ diagram:
     - {from: data.dp1, to: data.clickhouse, label: bronze, color: "#1F6FEB"}
     - {from: data.clickhouse, to: data.dbt, label: "silver, gold", color: "#1F6FEB", arrow: back}
     - {from: data.clickhouse, to: data.metabase, label: SQL, color: "#1F6FEB"}
-    - {from: data.clickhouse, to: data.dp3, label: gold, color: "#1F6FEB"}
-    - {from: data.clickhouse, to: data.materialize, label: gold, color: "#1F6FEB"}
-    - {from: data.materialize, to: data.redis, color: "#1F6FEB"}
     - {from: data.clickhouse, to: data.catalog, color: "#5F6B7A"}
     - {from: data.catalog, to: om.openmetadata, color: "#5F6B7A"}
+    - {from: data.clickhouse, to: data.dp3, color: "#1F6FEB"}
+    - {from: data.clickhouse, to: data.materialize, label: gold, color: "#1F6FEB"}
+    - {from: data.materialize, to: data.redis, color: "#1F6FEB"}
 
     - {from: data.source, to: kafka.debezium, label: "    logical replication", color: "#D9730D"}
     - {from: kafka.debezium, to: kafka.source_topics, color: "#D9730D"}
@@ -132,7 +140,14 @@ diagram:
     - {from: agents.coordinator, to: gateway.agentgateway, color: "#CF222E"}
     - {from: agents.worker, to: gateway.agentgateway, color: "#CF222E"}
     - {from: agents.review_api, to: gateway.agentgateway, label: "evidence", color: "#CF222E"}
-    - {from: gateway.agentgateway, to: serving.llm, label: "OpenAI API", color: "#CF222E"}
+    - {from: gateway.agentgateway, to: llm_gateway.bifrost, label: "OpenAI API", color: "#CF222E"}
+    - {from: llm_gateway.bifrost, to: serving.llm, color: "#CF222E"}
+    - {from: llm_gateway.bifrost, to: external_llm, color: "#CF222E"}
+    - {from: analyst, to: agents.analytics, color: "#CF222E"}
+    - {from: agents.analytics, to: gateway.agentgateway, color: "#CF222E"}
+    - {from: agents.analytics, to: data.metabase, label: "publishes", color: "#CF222E"}
+    - {from: gateway.agentgateway, to: data.semantic, color: "#CF222E"}
+    - {from: data.semantic, to: data.clickhouse, color: "#CF222E"}
     - {from: gateway.agentgateway, to: agents.mcp, label: MCP, color: "#CF222E"}
     - {from: agents.mcp, to: serving.api, label: "features, score", color: "#CF222E"}
     - {from: agents.mcp, to: data.reviews, color: "#CF222E"}

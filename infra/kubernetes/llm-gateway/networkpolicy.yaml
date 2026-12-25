@@ -1,0 +1,41 @@
+# In: agentgateway, and Prometheus for /metrics. Out: DNS, the self-hosted model and the external API.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: bifrost
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: bifrost}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: agent-gateway}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: agent-gateway}
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: monitoring}
+      ports:
+        - {protocol: TCP, port: 8080}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    # The model is a KServe service behind the cluster-local gateway.
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: istio-system}
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: knative-serving}
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: credit-serving}
+    # The external API: public addresses only, never anything inside the cluster or the VPC.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16]
+      ports:
+        - {protocol: TCP, port: 443}

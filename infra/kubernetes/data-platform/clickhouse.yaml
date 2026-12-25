@@ -1,5 +1,6 @@
 # Single-node ClickHouse, the warehouse and dbt compute engine. Secret clickhouse-credentials
-# (CLICKHOUSE_USER=credit, CLICKHOUSE_PASSWORD) is created by infra/install.sh.
+# (CLICKHOUSE_USER=credit, CLICKHOUSE_PASSWORD) and clickhouse-reader-credentials (the read-only account of
+# clickhouse/reader.xml) are created by infra/install.sh.
 # Backups: this is one replica on one disk. The bronze data can be reloaded from landing/ and the
 # rest rebuilt by dbt, except dbt snapshots (history): snapshot the volume on a schedule.
 apiVersion: v1
@@ -48,6 +49,9 @@ spec:
             - name: CLICKHOUSE_PASSWORD
               valueFrom:
                 secretKeyRef: {name: clickhouse-credentials, key: CLICKHOUSE_PASSWORD}
+            - name: CLICKHOUSE_READER_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: clickhouse-reader-credentials, key: CLICKHOUSE_READER_PASSWORD}
           resources:
             requests: {cpu: "1", memory: 4Gi}
             limits: {cpu: "4", memory: 8Gi}
@@ -70,6 +74,7 @@ spec:
             - {name: data, mountPath: /var/lib/clickhouse}
             - {name: config, mountPath: /etc/clickhouse-server/config.d/platform.xml, subPath: server.xml}
             - {name: config, mountPath: /etc/clickhouse-server/users.d/platform.xml, subPath: users.xml}
+            - {name: config, mountPath: /etc/clickhouse-server/users.d/reader.xml, subPath: reader.xml}
             - {name: tmp, mountPath: /tmp}
       volumes:
         - name: config

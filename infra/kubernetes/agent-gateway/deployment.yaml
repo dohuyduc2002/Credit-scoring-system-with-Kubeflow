@@ -33,11 +33,14 @@ spec:
             - {name: STATS_PORT, value: "15020"}
             - {name: READINESS_PORT, value: "15021"}
             - {name: OTLP_HOST, value: "otel-collector.monitoring.svc.cluster.local:4317"}
-            - {name: LLM_HOST, value: "credit-llm-predictor.credit-serving.svc.cluster.local:80"}
+            - {name: LLM_HOST, value: "bifrost.llm-gateway.svc.cluster.local:8080"}
             - {name: LLM_TIMEOUT, value: 120s}
+            # Longer than the external attempts plus the fallback in Bifrost.
+            - {name: ANALYTICS_LLM_TIMEOUT, value: 240s}
             - {name: MCP_TIMEOUT, value: 30s}
             - {name: CREDIT_MCP_URL, value: "http://credit-mcp.credit-agents.svc.cluster.local:8080/mcp"}
             - {name: INSIGHTS_MCP_URL, value: "http://insights-mcp.credit-agents.svc.cluster.local:8080/mcp"}
+            - {name: SEMANTIC_MCP_URL, value: "http://semantic-mcp.data-platform.svc.cluster.local:8080/mcp"}
           envFrom:
             - secretRef: {name: agent-gateway-secrets}
           ports:

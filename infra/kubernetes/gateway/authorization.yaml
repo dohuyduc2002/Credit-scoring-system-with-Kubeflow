@@ -13,8 +13,8 @@ spec:
   rules:
     - {}
 ---
-# MLflow, Jaeger and the Credit API have no login, and credit reviews hold applicant
-# data: only private networks reach them. Add your office or VPN CIDR here to open them further.
+# MLflow, Jaeger and the Credit API have no login, credit reviews hold applicant data and
+# analyses publish dashboards: only private networks reach them. Add your office or VPN CIDR here to open them further.
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata:
@@ -42,6 +42,8 @@ spec:
               - credit-api.ducdh.com:*
               - reviews.ducdh.com
               - reviews.ducdh.com:*
+              - analytics.ducdh.com
+              - analytics.ducdh.com:*
 ---
 # Upstream's istio-system NetworkPolicies do not admit the platform gateway.
 apiVersion: networking.k8s.io/v1

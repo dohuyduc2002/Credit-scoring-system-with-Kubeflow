@@ -141,6 +141,6 @@ spec:
             matchLabels: {kubernetes.io/metadata.name: credit-agents}
           podSelector:
             matchExpressions:
-              - {key: app.kubernetes.io/part-of, operator: In, values: [credit-agents, credit-review]}
+              - {key: app.kubernetes.io/part-of, operator: In, values: [credit-agents, credit-review, credit-analytics]}
       ports:
         - {protocol: TCP, port: 5432}

@@ -15,7 +15,7 @@ config=scripts/diagrams
 rendered=$(mktemp -d)
 trap 'rm -rf "$rendered"' EXIT
 
-for component in agents agents/worker-pool agent-gateway streaming feast ml-serving data-platform gateway \
+for component in agents agents/worker-pool agent-gateway llm-gateway streaming feast ml-serving data-platform gateway \
   observability; do
   kustomize build "infra/kubernetes/$component" >"$rendered/${component##*/}.yaml"
 done
@@ -28,7 +28,8 @@ render "$out/data_ml_architecture" "$config/data_ml_architecture.kd" /dev/null
 render "$out/agent_architecture" "$config/agent_architecture.kd" /dev/null
 render "$out/streaming_architecture" "$config/streaming_architecture.kd" /dev/null
 render "$out/k8s_agents" "$config/detail.kdc" --show-kind "$rendered/agents.yaml" "$rendered/worker-pool.yaml"
-render "$out/k8s_agent_gateway" "$config/detail.kdc" "$rendered/agent-gateway.yaml" --show-kind
+render "$out/k8s_agent_gateway" "$config/detail.kdc" --show-kind \
+  "$rendered/agent-gateway.yaml" "$rendered/llm-gateway.yaml"
 render "$out/k8s_streaming" "$config/detail.kdc" "$rendered/streaming.yaml" --show-kind
 render "$out/k8s_feast" "$config/detail.kdc" "$rendered/feast.yaml" --show-kind
 render "$out/k8s_ml_serving" "$config/detail.kdc" "$rendered/ml-serving.yaml" --show-kind

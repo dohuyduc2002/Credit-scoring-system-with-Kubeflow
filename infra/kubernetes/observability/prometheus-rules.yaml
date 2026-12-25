@@ -58,6 +58,23 @@ spec:
           labels: {severity: warning}
           annotations:
             summary: "p95 of {{ $labels.tool }} is above 5s."
+    - name: llm-gateway
+      rules:
+        - alert: LlmGatewayDown
+          expr: absent(up{namespace="llm-gateway", service="bifrost"} == 1)
+          for: 5m
+          labels: {severity: critical}
+          annotations:
+            summary: Bifrost is not answering scrapes; no agent reaches a model.
+        - alert: AnalyticsExternalModelFailing
+          # caller_model_not_available is Bifrost without an external key, which is a supported setup.
+          expr: |
+            sum(increase(bifrost_error_requests_total{namespace="llm-gateway", provider="external",
+              error_type!="caller_model_not_available"}[15m])) > 0
+          for: 5m
+          labels: {severity: warning}
+          annotations:
+            summary: The external model API fails; analytics falls back to the self-hosted model.
     - name: databases
       rules:
         - alert: ClickHouseDown

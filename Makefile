@@ -1,6 +1,6 @@
 # The checks Jenkins and GitHub Actions run. Needs uv, Java 17+, PostgreSQL with pgvector,
-# redis-server, clickhouse, agentgateway, kustomize and kubeconform on PATH
-# (infra/jenkins/install-tools.sh installs the last four).
+# redis-server, clickhouse, agentgateway, bifrost-http, kustomize and kubeconform on PATH
+# (infra/jenkins/install-tools.sh installs the last five).
 SHELL := /bin/bash
 .SHELLFLAGS := -o pipefail -c
 .DEFAULT_GOAL := test
@@ -22,8 +22,8 @@ export CREDIT_VENVS ?= $(HOME)/.cache/credit-venvs
 # For suites that start real servers: a skipped test fails the target.
 NO_SKIPS = 2>&1 | awk '{ print; fflush() } /[0-9]+ skipped/ { found = 1 } END { exit found }'
 
-.PHONY: lint test test-data test-orchestration test-ml test-features test-streaming test-agents test-integration \
-	test-infra dbt-parse validate terraform-validate images push-images
+.PHONY: lint test test-data test-orchestration test-ml test-features test-streaming test-agents test-analytics \
+	test-integration test-infra dbt-parse validate terraform-validate images push-images
 
 lint:
 	$(RUFF) check --select E4,E7,E9,F,I --target-version py312 --per-file-ignores 'tests/**:E402' \
@@ -31,13 +31,13 @@ lint:
 	$(SHELLCHECK) infra/install.sh infra/jenkins/install-tools.sh \
 		infra/kubernetes/data-platform/10-databases.sh
 
-test: test-data test-orchestration test-ml test-features test-streaming test-agents test-integration \
-	test-infra
+test: test-data test-orchestration test-ml test-features test-streaming test-agents test-analytics \
+	test-integration test-infra
 
 test-data:
 	$(UV) run --locked --project data_platform $(PYTEST_COV) pytest tests/data_platform -rs \
 		--cov=data_platform.generation --cov=data_platform.ingestion \
-		--cov=data_platform.storage --cov=data_platform.manifest --cov-fail-under=80 $(NO_SKIPS)
+		--cov=data_platform.storage --cov=data_platform.manifest --cov=data_platform.semantic --cov-fail-under=80 $(NO_SKIPS)
 
 # DAG, compose-stack, Metabase and OpenMetadata suites, each in its own environment.
 test-orchestration:
@@ -63,6 +63,11 @@ test-streaming: $(STREAMING_E2E_HOME)/.fetched
 test-agents: $(STREAMING_E2E_HOME)/.fetched
 	$(UV) run --frozen --project ai_platform/agents $(PYTEST_COV) pytest -c tests/agents/pytest.ini \
 		tests/agents -rs --cov=ai_platform.agents --cov-fail-under=80 $(NO_SKIPS)
+
+# Its fake MCP server runs in the ai_platform/agents environment (tests/analytics/conftest.py).
+test-analytics:
+	$(UV) run --frozen --project ai_platform/analytics $(PYTEST_COV) pytest -c tests/analytics/pytest.ini \
+		tests/analytics -rs --cov=ai_platform.analytics --cov-fail-under=80 $(NO_SKIPS)
 
 # The whole chain, every component in its own environment (tests/integration/README.md).
 test-integration: $(STREAMING_E2E_HOME)/.fetched

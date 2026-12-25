@@ -1,5 +1,6 @@
 # In: agent sandboxes (through the Substrate egress gateway), kagent's tool discovery, the review
-# service and Prometheus. Out: the MCP servers, the model and the trace collector.
+# service and Prometheus. Out: the MCP servers, the LLM gateway and
+# the trace collector. It has no path to a model.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -18,6 +19,10 @@ spec:
             matchLabels: {kubernetes.io/metadata.name: credit-agents}
           podSelector:
             matchLabels: {app.kubernetes.io/part-of: credit-review}
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: credit-agents}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: analytics-api}
       ports:
         - {protocol: TCP, port: 8080}
     - from:
@@ -39,14 +44,20 @@ spec:
             matchLabels: {app.kubernetes.io/part-of: credit-agents}
       ports:
         - {protocol: TCP, port: 8080}
-    # The model is a KServe service behind the cluster-local gateway.
     - to:
         - namespaceSelector:
-            matchLabels: {kubernetes.io/metadata.name: istio-system}
+            matchLabels: {kubernetes.io/metadata.name: llm-gateway}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: bifrost}
+      ports:
+        - {protocol: TCP, port: 8080}
+    - to:
         - namespaceSelector:
-            matchLabels: {kubernetes.io/metadata.name: knative-serving}
-        - namespaceSelector:
-            matchLabels: {kubernetes.io/metadata.name: credit-serving}
+            matchLabels: {kubernetes.io/metadata.name: data-platform}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: semantic-mcp}
+      ports:
+        - {protocol: TCP, port: 8080}
     - to:
         - namespaceSelector:
             matchLabels: {kubernetes.io/metadata.name: monitoring}

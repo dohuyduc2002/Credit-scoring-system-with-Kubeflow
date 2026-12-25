@@ -1,0 +1,138 @@
+# analytics-api: the LangGraph analytics agent (ai_platform/analytics). It reaches the model and the
+# metrics only through agentgateway, and publishes to Metabase after a person approves. Secrets created
+# outside git:
+#   credit-analytics-app-db: APP_DB_USER, APP_DB_PASSWORD (a login granted credit_analytics)
+#   credit-analytics-auth: ANALYTICS_ANALYST_TOKENS, a JSON object of analyst name to token
+#   gateway-key-analytics-agent: apiKey
+#   metabase-publisher: METABASE_PUBLISHER_EMAIL, METABASE_PUBLISHER_PASSWORD
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: analytics-api
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: analytics-api
+  labels: &labels
+    app.kubernetes.io/name: analytics-api
+    app.kubernetes.io/part-of: credit-analytics
+spec:
+  # A run is leased with an advisory lock, so any replica may resume it.
+  replicas: 2
+  selector:
+    matchLabels: {app.kubernetes.io/name: analytics-api}
+  template:
+    metadata:
+      labels: *labels
+    spec:
+      serviceAccountName: analytics-api
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: api
+          image: credit-analytics
+          command: [python, -m, ai_platform.analytics.api]
+          ports:
+            - {name: http, containerPort: 8080}
+          envFrom:
+            - configMapRef: {name: credit-agents-env}
+            - configMapRef: {name: credit-analytics-env}
+            - secretRef: {name: credit-analytics-app-db}
+            - secretRef: {name: metabase-publisher}
+          env:
+            - name: GATEWAY_API_KEY
+              valueFrom:
+                secretKeyRef: {name: gateway-key-analytics-agent, key: apiKey}
+            - name: ANALYTICS_ANALYST_TOKENS
+              valueFrom:
+                secretKeyRef: {name: credit-analytics-auth, key: ANALYTICS_ANALYST_TOKENS}
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {cpu: "1", memory: 768Mi}
+          readinessProbe:
+            httpGet: {path: /readyz, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 8
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 20
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 64Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: analytics-api
+  labels: {app.kubernetes.io/name: analytics-api}
+spec:
+  selector: {app.kubernetes.io/name: analytics-api}
+  ports:
+    - {name: http, port: 8080, targetPort: http}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: analytics-api
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: analytics-api}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: analytics-api
+spec:
+  selector:
+    matchLabels: {app.kubernetes.io/name: analytics-api}
+  endpoints:
+    - {port: http, path: /metrics, interval: 30s}
+---
+# Analysts reach the API through the platform gateway (analytics.ducdh.com), with their own token.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: analytics-api
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: analytics-api}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: platform-ingress}
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: monitoring}
+      ports:
+        - {protocol: TCP, port: 8080}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: data-platform}
+      ports:
+        - {protocol: TCP, port: 5432}  # checkpoints and decisions
+        - {protocol: TCP, port: 3000}  # Metabase
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: agent-gateway}
+      ports:
+        - {protocol: TCP, port: 8080}

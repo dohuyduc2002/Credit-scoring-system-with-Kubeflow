@@ -32,7 +32,7 @@ binds:
           - name: llm
             matches:
               - path:
-                  pathPrefix: /v1/
+                  exact: /v1/chat/completions
             policies:
               apiKey: &callers
                 mode: strict
@@ -47,10 +47,16 @@ binds:
                     metadata: {agent: monitoring-specialist}
                   - key: ${AGW_KEY_REVIEW_SERVICE}
                     metadata: {agent: review-service}
+                  - key: ${AGW_KEY_ANALYTICS_AGENT}
+                    metadata: {agent: analytics-agent}
               # Specialists run inside the coordinator's actor, so one model credential serves them all.
+              # Bifrost also takes a virtual key or options from these headers, ahead of backendAuth:
+              # a request carrying one is refused, so the route alone decides the traffic class.
               authorization:
                 rules:
-                  - 'apiKey.agent == "credit-coordinator"'
+                  - >-
+                    apiKey.agent == "credit-coordinator" &&
+                    !request.headers.exists(h, h.startsWith("x-bf-") || h == "x-api-key" || h == "x-goog-api-key")
               localRateLimit:
                 - {type: requests, maxTokens: 120, tokensPerFill: 120, fillInterval: 60s, key: apiKey.agent}
                 - {type: tokens, maxTokens: 200000, tokensPerFill: 200000, fillInterval: 60s, key: apiKey.agent}
@@ -61,17 +67,24 @@ binds:
                 backoff: 500ms
                 codes: [502, 503]
             backends:
+              # Bifrost, with the review virtual key: it serves that key from the self-hosted model only.
               - ai:
                   name: credit-llm
                   provider:
                     openAI: {}
                   hostOverride: ${LLM_HOST}
-                  pathPrefix: /openai/v1
+                  pathPrefix: /v1
                   policies:
+                    backendAuth:
+                      key:
+                        value: ${BIFROST_KEY_REVIEW}
                     ai:
-                      # A caller cannot ask for more output than this, whatever it sends.
+                      # A caller cannot pick another model or ask for more output, whatever it sends.
                       overrides:
+                        model: credit-llm
+                        # Both names of the limit: overriding one lets the other through.
                         max_tokens: 1024
+                        max_completion_tokens: 1024
 
           - name: credit-mcp
             matches:
@@ -130,3 +143,65 @@ binds:
                         backendAuth:
                           key:
                             value: ${INSIGHTS_MCP_TOKEN}
+
+          # The analytics agent sees aggregates only, so its model calls may leave the cluster.
+          - name: analytics-llm
+            matches:
+              - path:
+                  exact: /analytics/v1/chat/completions
+            policies:
+              apiKey: *callers
+              authorization:
+                rules:
+                  - >-
+                    apiKey.agent == "analytics-agent" &&
+                    !request.headers.exists(h, h.startsWith("x-bf-") || h == "x-api-key" || h == "x-goog-api-key")
+              localRateLimit:
+                - {type: requests, maxTokens: 120, tokensPerFill: 120, fillInterval: 60s, key: apiKey.agent}
+                - {type: tokens, maxTokens: 500000, tokensPerFill: 500000, fillInterval: 60s, key: apiKey.agent}
+              timeout:
+                requestTimeout: ${ANALYTICS_LLM_TIMEOUT}
+              # No retry here: Bifrost retries and falls back to the self-hosted model.
+            backends:
+              - ai:
+                  name: analytics
+                  provider:
+                    openAI: {}
+                  hostOverride: ${LLM_HOST}
+                  pathPrefix: /v1
+                  policies:
+                    backendAuth:
+                      key:
+                        value: ${BIFROST_KEY_ANALYTICS}
+                    ai:
+                      overrides:
+                        model: analytics
+                        # Both names of the limit: overriding one lets the other through.
+                        max_tokens: 4096
+                        max_completion_tokens: 4096
+
+          - name: semantic-mcp
+            matches:
+              - path:
+                  pathPrefix: /mcp/semantic
+            policies:
+              apiKey: *callers
+              mcpAuthorization:
+                rules:
+                  - >-
+                    apiKey.agent == "analytics-agent" &&
+                    mcp.tool.name in ["list_metrics", "query_metric", "metric_lineage"]
+              localRateLimit: *toolRate
+              timeout: *toolTimeout
+              retry: *toolRetry
+            backends:
+              - mcp:
+                  statefulMode: stateless
+                  targets:
+                    - name: semantic
+                      mcp:
+                        host: ${SEMANTIC_MCP_URL}
+                      policies:
+                        backendAuth:
+                          key:
+                            value: ${SEMANTIC_MCP_TOKEN}

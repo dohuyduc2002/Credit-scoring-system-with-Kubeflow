@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+from xml.etree import ElementTree
 
 import pytest
 import yaml
@@ -46,7 +47,7 @@ def test_the_platform_overlays_are_found():
     found = {path.relative_to(INFRA).as_posix() for path in overlays()}
     expected = {"kubeflow"} | {
         f"kubernetes/{name}"
-        for name in ("agents", "data-platform", "gateway", "kubeflow-config", "ml-serving",
+        for name in ("agents", "data-platform", "gateway", "kubeflow-config", "llm-gateway", "ml-serving",
                      "ml-serving/overlays/canary", "namespaces", "observability")
     }  # fmt: skip
     assert expected <= found
@@ -207,3 +208,129 @@ def test_clickhouse_is_locked_down():
     used = int(re.search(r"<max_server_memory_usage>(\d+)<", server)[1])
     assert 0.7 * gibibytes * 2**30 < used < 0.9 * gibibytes * 2**30
     assert limit["image"].endswith(versions()["data_platform"]["clickhouse"])
+
+
+def network_policy(component: str, name: str) -> dict:
+    documents = objects(INFRA / "kubernetes" / component)
+    [policy] = [o for o in documents if o["kind"] == "NetworkPolicy" and o["metadata"]["name"] == name]
+    return policy["spec"]
+
+
+def peers(rules: list[dict], side: str) -> set[tuple[str | None, str | None]]:
+    """(namespace, app name) of every pod peer; a missing app name admits the whole namespace."""
+    return {
+        (
+            peer.get("namespaceSelector", {}).get("matchLabels", {}).get("kubernetes.io/metadata.name"),
+            peer.get("podSelector", {}).get("matchLabels", {}).get("app.kubernetes.io/name"),
+        )
+        for rule in rules
+        for peer in rule[side]
+        if "ipBlock" not in peer
+    }
+
+
+def test_only_the_agent_gateway_reaches_the_llm_gateway():
+    spec = network_policy("llm-gateway", "bifrost")
+    assert spec["policyTypes"] == ["Ingress", "Egress"]
+    assert peers(spec["ingress"], "from") == {("agent-gateway", "agent-gateway"), ("monitoring", None)}
+    [public] = [rule for rule in spec["egress"] if "ipBlock" in rule["to"][0]]
+    assert public["ports"] == [{"protocol": "TCP", "port": 443}]
+    assert {"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16"} <= set(
+        public["to"][0]["ipBlock"]["except"]
+    )
+    # Its admin API and UI have no public route.
+    for route in (o for o in platform_objects() if o["kind"] == "HTTPRoute"):
+        assert route["metadata"].get("namespace") != "llm-gateway", route["metadata"]["name"]
+
+
+def test_the_self_hosted_model_is_reached_through_the_llm_gateway_only():
+    documents = objects(INFRA / "kubernetes/ml-serving")
+    admitted = {
+        namespace
+        for o in documents
+        if o["kind"] == "NetworkPolicy"
+        for namespace, _ in peers(o["spec"].get("ingress", []), "from")
+    }
+    assert "llm-gateway" in admitted and "agent-gateway" not in admitted
+    egress = peers(network_policy("agent-gateway", "agent-gateway")["egress"], "to")
+    assert ("llm-gateway", "bifrost") in egress and ("data-platform", "semantic-mcp") in egress
+    assert not {"istio-system", "credit-serving", "knative-serving"} & {namespace for namespace, _ in egress}
+
+
+def test_the_semantic_layer_and_the_analytics_agent_have_one_way_in():
+    semantic = network_policy("data-platform", "semantic-mcp")
+    assert peers(semantic["ingress"], "from") == {("agent-gateway", "agent-gateway"), ("monitoring", None)}
+    analytics = network_policy("agents", "analytics-api")
+    assert {namespace for namespace, _ in peers(analytics["ingress"], "from")} == {
+        "platform-ingress",
+        "monitoring",
+    }
+    # No direct way to the model, the LLM gateway or the warehouse.
+    assert {namespace for namespace, _ in peers(analytics["egress"], "to")} == {
+        "kube-system",
+        "data-platform",
+        "agent-gateway",
+    }
+    ports = {
+        p["port"]
+        for rule in analytics["egress"]
+        if any(namespace == "data-platform" for namespace, _ in peers([rule], "to"))
+        for p in rule["ports"]
+    }
+    assert ports == {3000, 5432}
+
+
+def test_semantic_mcp_and_metabase_never_sign_in_as_the_warehouse_owner():
+    documents = {(o["kind"], o["metadata"]["name"]): o for o in objects(INFRA / "kubernetes/data-platform")}
+
+    def container(kind: str, name: str) -> dict:
+        [found] = documents[(kind, name)]["spec"]["template"]["spec"]["containers"]
+        return found
+
+    semantic = container("Deployment", "semantic-mcp")
+    assert {name for name, _ in secret_references(semantic)} == {
+        "clickhouse-reader-credentials",
+        "semantic-mcp-auth",
+    }
+    env = {e["name"]: e.get("valueFrom", {}).get("secretKeyRef") for e in semantic["env"]}
+    for part in ("USER", "PASSWORD"):
+        assert env[f"CLICKHOUSE_{part}"] == {
+            "name": "clickhouse-reader-credentials",
+            "key": f"CLICKHOUSE_READER_{part}",
+        }
+    # The provisioner builds with the owner and hands Metabase the reader (provision.py reads these).
+    job = secret_references(container("Job", "metabase-dashboard"))
+    assert "clickhouse-reader-credentials" in {name for name, _ in job}
+    metabase = {name for name, _ in secret_references(container("Deployment", "metabase"))}
+    assert "clickhouse-credentials" not in metabase
+
+    services = yaml.safe_load((INFRA / "docker/compose.yaml").read_text())["services"]
+    assert services["semantic-mcp"]["environment"]["CLICKHOUSE_USER"] == "credit_reader"
+    assert "READER" in services["semantic-mcp"]["environment"]["CLICKHOUSE_PASSWORD"]
+    assert services["metabase-provision"]["environment"]["CLICKHOUSE_READER_USER"] == "credit_reader"
+    assert not any(key.startswith("CLICKHOUSE") for key in services["metabase"].get("environment", {}))
+
+
+def test_the_read_only_account_cannot_write_and_sees_only_what_it_shows():
+    users = ElementTree.parse(INFRA / "kubernetes/data-platform/clickhouse/reader.xml").getroot()
+    assert users.findtext("profiles/reader/readonly") == "2"
+    assert users.findtext("users/credit_reader/profile") == "reader"
+    assert [query.text for query in users.iter("query")] == [
+        "GRANT SELECT ON gold.*",
+        "GRANT SELECT ON system.parts",
+        "GRANT SELECT ON stream.bureau_merged",
+    ]
+
+
+def test_the_self_hosted_model_has_cache_for_one_full_request():
+    """vLLM refuses to start otherwise, and ignores a misspelled variable."""
+    manifest = (INFRA / "kubernetes/ml-serving/base/credit-llm.yaml").read_text()
+    model = yaml.safe_load(manifest)["spec"]["predictor"]["model"]
+    args = dict(arg.removeprefix("--").split("=", 1) for arg in model["args"] if "=" in arg)
+    cache_gib = int({e["name"]: e["value"] for e in model["env"]}["VLLM_CPU_KVCACHE_SPACE"])
+    # Qwen3-0.6B: key and value, 28 layers, 8 key-value heads of 128, 4 bytes in float32.
+    token = 2 * 28 * 8 * 128 * 4
+    assert model["storageUri"].endswith("Qwen3-0.6B") and args["dtype"] == "float32"
+    assert int(args["max-model-len"]) * token <= cache_gib * 2**30
+    # The cache, the weights (about 2.8 GiB) and the server itself.
+    assert int(model["resources"]["requests"]["memory"].removesuffix("Gi")) >= cache_gib + 5

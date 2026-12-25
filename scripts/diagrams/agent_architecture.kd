@@ -11,6 +11,8 @@ x-style:
 diagram:
   nodes:
     analyst: {name: "Credit analyst|makes the decision", type: diagrams.onprem.client.User, ref: external}
+    data_analyst: {name: "Business analyst|approves each gate", type: diagrams.onprem.client.User, ref: external}
+    external_llm: {name: "External LLM API|aggregates only", type: diagrams.onprem.network.Internet, ref: external}
     alerts: {name: "credit.risk-alerts|Kafka topic", type: diagrams.onprem.queue.Kafka, ref: "k8s:KafkaTopic/risk-alerts", shown_as: "risk-alerts"}
   clusters:
     review:
@@ -32,6 +34,16 @@ diagram:
         risk: {name: "risk-analyst|AsTool subagent", icon: docs/architecture/diagrams/icons/kagent.png, ref: "k8s:AgentTemplate/risk-analyst"}
         policy: {name: "policy-specialist|AsTool subagent", icon: docs/architecture/diagrams/icons/kagent.png, ref: "k8s:AgentTemplate/policy-specialist"}
         monitoring: {name: "monitoring-specialist|AsTool subagent", icon: docs/architecture/diagrams/icons/kagent.png, ref: "k8s:AgentTemplate/monitoring-specialist"}
+    analytics:
+      <<: *namespace
+      name: "analytics"
+      nodes:
+        analytics_api: {name: "analytics-api|LangGraph agent", type: diagrams.k8s.compute.Deployment, ref: "k8s:Deployment/analytics-api"}
+    llm_gateway:
+      <<: *namespace
+      name: llm-gateway
+      nodes:
+        bifrost: {name: "bifrost|picks the model|by virtual key", type: diagrams.k8s.compute.Deployment, ref: "k8s:Deployment/bifrost"}
     gateway:
       <<: *namespace
       name: agent-gateway
@@ -60,6 +72,10 @@ diagram:
         metrics: {name: "serving.metric_daily|app-postgres", type: diagrams.onprem.database.Postgresql, ref: "dag:dp2_bronze_to_gold.publish_serving"}
         drift: {name: "ops.drift_reports|app-postgres", type: diagrams.onprem.database.Postgresql, ref: "path:data_platform/ingestion/sql/app_db/002_ops.sql"}
         rag_dag: {name: "rag_policy_ingestion|Airflow DAG", type: diagrams.onprem.workflow.Airflow, ref: "dag:rag_policy_ingestion"}
+        semantic_mcp: {name: "semantic-mcp|governed metrics", type: diagrams.k8s.compute.Deployment, ref: "k8s:Deployment/semantic-mcp"}
+        warehouse: {name: "ClickHouse|gold", type: diagrams.onprem.database.Clickhouse, ref: "k8s:StatefulSet/clickhouse"}
+        metabase: {name: "Metabase|dashboards", type: diagrams.onprem.analytics.Metabase, ref: "k8s:Deployment/metabase"}
+        analyses: {name: "ops.analyses|runs, decisions", type: diagrams.onprem.database.Postgresql, ref: "path:ai_platform/analytics/schema.sql"}
         monitoring_dag: {name: "model_monitoring|Airflow DAG", type: diagrams.onprem.workflow.Airflow, ref: "dag:model_monitoring"}
 
   # Red: review flow. Purple: delegation. Green: calls through agent-gateway. Blue: data and model calls.
@@ -80,7 +96,17 @@ diagram:
     - {from: review.review_api, to: gateway.agentgateway, color: "#1A7F37"}
     - {from: review.worker, to: gateway.agentgateway, label: "re-reads evidence", color: "#1A7F37"}
 
-    - {from: gateway.agentgateway, to: serving.llm, label: "OpenAI API", color: "#1F6FEB"}
+    - {from: gateway.agentgateway, to: llm_gateway.bifrost, label: "OpenAI API", color: "#1F6FEB"}
+    - {from: llm_gateway.bifrost, to: serving.llm, label: "credit-llm", color: "#1F6FEB"}
+    - {from: llm_gateway.bifrost, to: external_llm, label: "analytics", color: "#1F6FEB"}
+
+    - {from: data_analyst, to: analytics.analytics_api, label: "asks", color: "#CF222E"}
+    - {from: analytics.analytics_api, to: gateway.agentgateway, label: "model, metrics", color: "#1A7F37"}
+    - {from: gateway.agentgateway, to: data.semantic_mcp, color: "#1A7F37"}
+    - {from: data.semantic_mcp, to: data.warehouse, label: "aggregates", color: "#1F6FEB"}
+    - {from: analytics.analytics_api, to: data.metabase, label: "publishes", color: "#CF222E"}
+    - {from: analytics.analytics_api, to: data.analyses, color: "#CF222E"}
+    - {from: data.metabase, to: data.warehouse, label: SQL, color: "#1F6FEB"}
     - {from: gateway.agentgateway, to: tools.credit_mcp, label: MCP, color: "#1A7F37"}
     - {from: gateway.agentgateway, to: tools.insights_mcp, label: MCP, color: "#1A7F37"}
 

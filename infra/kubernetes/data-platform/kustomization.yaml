@@ -10,6 +10,7 @@ resources:
   - clickhouse.yaml
   - metabase.yaml
   - metabase-dashboard.yaml
+  - semantic-mcp.yaml
 
 configMapGenerator:
   - name: app-db-init
@@ -19,6 +20,7 @@ configMapGenerator:
     files:
       - clickhouse/server.xml
       - clickhouse/users.xml
+      - clickhouse/reader.xml
   - name: platform-env
     literals:
       - CLICKHOUSE_HOST=clickhouse.data-platform

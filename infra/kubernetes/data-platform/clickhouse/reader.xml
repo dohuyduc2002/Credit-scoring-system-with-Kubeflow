@@ -1,0 +1,24 @@
+<!-- The account of semantic-mcp and Metabase, from Secret clickhouse-reader-credentials: it can read what they
+     show and nothing else. The owner account (users.xml) is for the jobs that build the warehouse. -->
+<clickhouse>
+    <profiles>
+        <reader>
+            <!-- 2: no writes or DDL; clients may still set query options such as timeouts. -->
+            <readonly>2</readonly>
+        </reader>
+    </profiles>
+    <users>
+        <credit_reader>
+            <password from_env="CLICKHOUSE_READER_PASSWORD"/>
+            <networks><ip>::/0</ip></networks>
+            <profile>reader</profile>
+            <quota>default</quota>
+            <grants>
+                <query>GRANT SELECT ON gold.*</query>
+                <query>GRANT SELECT ON system.parts</query>
+                <!-- The dashboard shows how fresh the stream is. -->
+                <query>GRANT SELECT ON stream.bureau_merged</query>
+            </grants>
+        </credit_reader>
+    </users>
+</clickhouse>

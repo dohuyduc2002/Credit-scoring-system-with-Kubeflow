@@ -93,7 +93,7 @@ def test_steps_run_in_dependency_order(full_run):
     order = [line.removeprefix("== ") for line in full_run[1].splitlines() if line.startswith("== ")]
     assert order == ["namespaces", "keda", "secrets", "kubeflow", "gateway", "monitoring", "storage",
                      "databases", "features", "strimzi", "flink", "streaming", "airflow", "mlflow",
-                     "openmetadata", "serving", "agents"]  # fmt: skip
+                     "openmetadata", "serving", "llm-gateway", "agents"]  # fmt: skip
 
 
 def test_the_agent_platform_is_applied_behind_its_gateway(full_run):
@@ -125,7 +125,7 @@ def test_gateway_callers_hold_the_keys_the_gateway_checks(tmp_path):
     for server in ("credit", "insights"):
         token = secrets[f"credit-agents/{server}-mcp-auth"]["token"]
         assert gateway[f"{server.upper()}_MCP_TOKEN"] == token
-    for agent in ("coordinator", "review-service"):
+    for agent in ("coordinator", "review-service", "analytics-agent"):
         key = gateway["AGW_KEY_" + agent.upper().replace("-", "_")]
         assert secrets[f"credit-agents/gateway-key-{agent}"] == {"apiKey": key}
     for agent in ("risk-analyst", "policy-specialist", "monitoring-specialist"):
@@ -134,6 +134,45 @@ def test_gateway_callers_hold_the_keys_the_gateway_checks(tmp_path):
     analysts = json.loads(secrets["credit-agents/credit-review-auth"]["REVIEW_ANALYST_TOKENS"])
     assert list(analysts) == ["analyst"] and len(analysts["analyst"]) >= 32
     assert secrets["credit-agents/credit-review-app-db"]["APP_DB_USER"] == "credit_review"
+
+
+def test_analytics_secrets_agree_with_each_other(tmp_path):
+    assert install(tmp_path, "secrets", DEX_USER_PASSWORD_HASH="x").returncode == 0
+    secrets = json.loads((tmp_path / "secrets.json").read_text())
+    gateway = secrets["agent-gateway/agent-gateway-secrets"]
+    bifrost = secrets["llm-gateway/bifrost-secrets"]
+    for name in ("BIFROST_KEY_REVIEW", "BIFROST_KEY_ANALYTICS"):
+        assert bifrost[name].startswith("sk-bf-") and len(bifrost[name]) > 40
+        assert gateway[name] == bifrost[name]
+    assert bifrost["BIFROST_KEY_REVIEW"] != bifrost["BIFROST_KEY_ANALYTICS"]
+    assert gateway["SEMANTIC_MCP_TOKEN"] == secrets["data-platform/semantic-mcp-auth"]["token"]
+    assert secrets["credit-agents/metabase-publisher"] == secrets["data-platform/metabase-publisher"]
+    database = secrets["credit-agents/credit-analytics-app-db"]
+    assert database["APP_DB_USER"] == "analytics"
+    assert database["APP_DB_PASSWORD"] == secrets["data-platform/app-db-passwords"]["ANALYTICS_DB_PASSWORD"]
+    analysts = json.loads(secrets["credit-agents/credit-analytics-auth"]["ANALYTICS_ANALYST_TOKENS"])
+    assert list(analysts) == ["analyst"] and len(analysts["analyst"]) >= 32
+    assert "llm-gateway/llm-external" not in secrets
+
+
+def test_the_external_api_key_is_optional_and_stays_off_command_lines(tmp_path):
+    done = install(tmp_path, "secrets", DEX_USER_PASSWORD_HASH="x", EXTERNAL_LLM_API_KEY="external-key-value")
+    assert done.returncode == 0, done.stderr
+    secrets = json.loads((tmp_path / "secrets.json").read_text())
+    assert secrets["llm-gateway/llm-external"] == {"EXTERNAL_LLM_API_KEY": "external-key-value"}
+    assert "external-key-value" not in json.dumps(calls(tmp_path))
+
+
+def test_the_llm_gateway_and_analytics_schema_come_before_the_agents(full_run):
+    commands = [" ".join(call).replace(f"{INFRA}/", "") for call in calls(full_run[0])]
+    grant = next(i for i, c in enumerate(commands) if "GRANT credit_analytics TO analytics" in c)
+    order = [
+        commands.index("kubectl apply -k kubernetes/llm-gateway"),
+        grant,
+        commands.index("kubectl apply -k kubernetes/agent-gateway"),
+        commands.index("kubectl apply -k kubernetes/agents"),
+    ]
+    assert order == sorted(order)
 
 
 def test_charts_are_installed_at_the_pinned_versions(full_run):
@@ -156,6 +195,7 @@ def test_secrets_cover_what_workloads_reference_and_stay_off_command_lines(full_
     secrets = json.loads((full_run[0] / "secrets.json").read_text())
     assert {
         "data-platform/clickhouse-credentials", "data-platform/app-db-credentials",
+        "data-platform/clickhouse-reader-credentials",
         "credit-serving/app-db-credentials", "credit-agents/credit-agents-app-db",
         "credit-agents/credit-mcp-auth", "credit-agents/insights-mcp-auth",
         "data-platform/metabase-admin", "mlflow/lake-credentials",
@@ -163,6 +203,7 @@ def test_secrets_cover_what_workloads_reference_and_stay_off_command_lines(full_
         "data-platform/feast-redis-credentials", "flink/source-db-credentials",
         "kubeflow-user-example-com/lake-credentials",
     } <= set(secrets)  # fmt: skip
+    assert {"llm-gateway/bifrost-secrets", "credit-agents/metabase-publisher"} <= set(secrets)
     command_lines = "\n".join(" ".join(call) for call in calls(full_run[0]))
     generated = [
         value

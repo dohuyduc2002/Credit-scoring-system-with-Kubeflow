@@ -3,7 +3,7 @@
 An end-to-end credit underwriting platform on Kubernetes, built on the
 [Home Credit Default Risk](https://www.kaggle.com/competitions/home-credit-default-risk/data) schema. Batch files and
 live database changes become point-in-time features; Kubeflow trains the model and KServe serves it; and agents review
-risky applications with cited evidence, while a person makes the decision.
+risky applications and answer portfolio questions with cited evidence, while a person makes the decisions.
 
 > The bundled data is synthetic, and every figure below comes from a local run on it. This version has not yet been
 > deployed to a Kubernetes cluster: see [Verification](#verification).
@@ -71,15 +71,41 @@ DAG measures drift and starts retraining when it is too large.
 
 ## Agent platform
 
-A risk alert or an analyst starts a **credit review**. A kagent coordinator delegates to three specialists (risk, policy,
-monitoring), whose tools are two read-only MCP servers.
+Two agent systems share the gateways, and in both a person decides.
 
-- **One gateway.** agentgateway is the only path to the LLM and the tools: a key and tool allow-list per agent, token and
-  request limits, timeouts, retries and traces. NetworkPolicies block the direct paths.
+**Credit reviews (kagent).** A risk alert or an analyst starts a review. A kagent coordinator delegates to three
+specialists (risk, policy, monitoring), whose tools are two read-only MCP servers.
+
 - **Evidence, not prose.** The review service reads the score, features and policy passages itself. A report whose score
   or citations disagree with that evidence is rejected.
 - **A person decides.** Agents only recommend. The analyst's decision is stored with their name in `ops.credit_reviews`.
-- **Evaluation.** Golden cases cover grounding, tool choice, refusal and prompt injection.
+
+**Portfolio analytics (LangChain and LangGraph).** An analyst asks, for example, "why did the default rate change last
+month?" The agent turns that into hypotheses and a query plan, tests them on the dbt metrics, and writes an insight. If
+the analyst approves, the result becomes a Metabase dashboard.
+
+```text
+scope → hypothesize → plan → [approve] → analyse → validate → insight → [approve] → dashboard → [approve] → publish
+```
+
+![A dashboard published by the analytics agent](docs/images/analytics_dashboard.png)
+
+- **Governed metrics only.** The agent never writes SQL. `semantic-mcp` compiles metric names through MetricFlow, hides
+  small groups, and returns aggregates only.
+- **Code does the arithmetic and checks it.** Results are reconciled with a second, differently shaped query. Every number
+  in an insight must cite a result cell and match it, and causal wording is refused.
+- **Strategies are skills.** Trend, segment, root-cause and concentration analysis are `SKILL.md` files, loaded when chosen.
+- **Runs survive restarts.** LangGraph checkpoints in PostgreSQL hold a run while it waits at a gate.
+
+**Two gateways.** agentgateway decides who may call: a key and tool allow-list per agent, limits, timeouts and traces.
+Bifrost decides which model answers. NetworkPolicies block the direct paths.
+
+| Traffic | Model |
+|---|---|
+| Credit reviews (applicant data) | self-hosted vLLM only, even when it is down |
+| Portfolio analytics (aggregates) | an external OpenAI-compatible API; self-hosted when that fails or has no key |
+
+**Evaluation.** Golden cases cover grounding, tool choice, refusal and prompt injection.
 
 ## Infrastructure and CI/CD
 
@@ -101,7 +127,7 @@ Versions are pinned in [`versions.yaml`](versions.yaml), and tests fail when a m
 | Batch data | Airflow 3.4, dbt 1.12 on ClickHouse 26.12, MetricFlow, Metabase 0.66, OpenMetadata 2.1, SeaweedFS |
 | Streaming | Strimzi 1.4 (Kafka 4.3), Debezium 3.8, Flink 2.4, Avro with a schema registry |
 | ML | Kubeflow 26.10, KFP, KServe 0.21, MLflow 3.19, Feast 0.69 on Redis 8.8, scikit-learn, XGBoost, LightGBM |
-| Agents | kagent 1.1 on Agent Substrate, agentgateway 1.8, MCP, A2A, vLLM, pgvector |
+| Agents | kagent 1.1 on Agent Substrate, LangChain 1.7, LangGraph 1.3, agentgateway 1.8, Bifrost 2.9, MCP, A2A, vLLM, pgvector |
 | Platform | Terraform, Istio, KEDA, Jenkins, Prometheus, Grafana, OpenTelemetry, Jaeger, Filebeat |
 
 ## Repository structure
@@ -111,6 +137,7 @@ Versions are pinned in [`versions.yaml`](versions.yaml), and tests fail when a m
 │   ├── generation/       deterministic Home Credit generator
 │   ├── ingestion/        loader, metric publishing, training snapshots, SQL for both databases
 │   ├── dbt/              models, tests, snapshot and semantic layer
+│   ├── semantic/         MCP server over the dbt metrics
 │   ├── streaming/        PyFlink job, feature writer, simulated loan system
 │   ├── orchestration/    Airflow DAGs
 │   ├── metadata/         OpenMetadata as code
@@ -121,7 +148,8 @@ Versions are pinned in [`versions.yaml`](versions.yaml), and tests fail when a m
 │   ├── ml/               training, Kubeflow pipeline, tracking, drift
 │   ├── serving/          KServe model server
 │   ├── inference/        Credit API
-│   └── agents/           MCP servers, RAG, credit reviews, evaluations
+│   ├── agents/           MCP servers, RAG, credit reviews, evaluations
+│   └── analytics/        LangGraph analytics agent, its skills, API and evaluations
 ├── infra/                Kubeflow overlay, Helm values, Kubernetes, Terraform, Jenkins, Docker
 ├── tests/                one suite per component
 ├── scripts/diagrams/     sources of the architecture images
@@ -147,6 +175,7 @@ docker compose -f infra/docker/compose.yaml up -d --build
 |---|---|
 | `--profile streaming` | loan system, Debezium, Kafka, Flink, feature writer (about 5 GB more) |
 | `--profile openmetadata` | the data catalogue (about 4 GB more) |
+| `--profile analytics` | the analytics agent, its metrics server and Bifrost |
 
 The pipelines start paused. Turn them on in Airflow (http://localhost:8080, user `admin`, password
 `AIRFLOW_ADMIN_PASSWORD`) or with:
@@ -165,7 +194,16 @@ docker compose -f infra/docker/compose.yaml --profile streaming run --rm source-
   'python -m data_platform.streaming.source replay --rows 1000 --seed 42 --changes 500 --rate 20'
 ```
 
-Kubeflow, KServe and the agents need a cluster and are not in the Compose stack.
+The analytics profile needs a model: point `SELF_HOSTED_LLM_URL` at any OpenAI-compatible server that supports tool
+calls, or set the external API's address and model name in `infra/kubernetes/llm-gateway/config.json` and its key in `.env`.
+Then ask a question, and approve each step with the `gate` and `ref` that the answer shows:
+
+```bash
+curl -H "Authorization: Bearer $ANALYST_TOKEN" -H 'Content-Type: application/json' http://localhost:8090/v1/analyses \
+  -d "{\"request_id\": \"$(uuidgen)\", \"question\": \"Why did the default rate change last month?\"}"
+```
+
+Kubeflow, KServe and the credit-review agents need a cluster and are not in the Compose stack.
 
 ### Run the tests
 
@@ -173,7 +211,7 @@ Needs [`uv`](https://docs.astral.sh/uv/), Java 17+, PostgreSQL 16+ with pgvector
 `infra/jenkins/install-tools.sh` installs. The suites start their own temporary servers.
 
 ```bash
-make test-data          # or: orchestration ml features streaming agents integration infra
+make test-data          # or: orchestration ml features streaming agents analytics integration infra
 make test               # all of them
 ```
 
@@ -193,7 +231,7 @@ kagent 1.1 needs Kubernetes feature gates that standard GKE does not offer; the
 
 [Data platform](data_platform/README.md) · [Orchestration](data_platform/orchestration/README.md) ·
 [Kubeflow](infra/kubeflow/README.md) · [Agent installation](infra/helm/kagent/README.md) ·
-[Agent tests](tests/agents/README.md) · [Moving from the 2025 version](docs/MIGRATION.md)
+[Analytics agent](ai_platform/analytics/README.md) · [Agent tests](tests/agents/README.md) · [Moving from the 2025 version](docs/MIGRATION.md)
 
 ## Verification
 
@@ -201,19 +239,25 @@ Checked locally on 2026-12-25, on synthetic data:
 
 | What | Result |
 |---|---|
-| Test suites | 622 tests pass, against real ClickHouse, PostgreSQL, Redis, Kafka, Flink and agentgateway |
+| Test suites | 797 tests pass, against real ClickHouse, PostgreSQL, Redis, Kafka, Flink, agentgateway and Bifrost |
 | Whole chain (`make test-integration`) | data, training, promotion, features, scoring, a streamed change, a risk alert and an analyst's decision agree with each other |
 | Compose stack | batch, streaming and OpenMetadata services start from empty volumes; the data pipelines and the catalogue run finish. The catalogue was run with streaming off, so its Kafka, Kafka Connect and Flink steps were skipped |
+| Analytics agent | five questions went from API to published Metabase dashboard through agentgateway, Bifrost, `semantic-mcp` and ClickHouse, with a scripted model behind the real API format. It fell back to the second model when the first was down, and kept an approved analysis through a Metabase outage and a restart |
+| Model routing | credit-review requests never reached the external model, also when asking for it by name or with the self-hosted model down |
 | Streaming | after 500 random changes the merged table has the row count of a direct join (11,127), and the features of all 848 applicants equal a recomputation from the source; one change took 8 seconds to reach ClickHouse |
 | Model | logistic regression won; ROC-AUC 0.839 on the test split of the synthetic data |
 
 Not yet run: any Kubernetes cluster, the installer against one, Kubeflow Pipelines and KServe controllers, kagent, a real
-language model (the agent tests use a scripted one), and the Jenkins and GitHub Actions jobs. The Kubernetes manifests are
+language model (every agent run used a scripted one, so prompt quality is untested), and the Jenkins and GitHub Actions jobs. The Kubernetes manifests are
 checked against their schemas and the Terraform with `terraform validate` only. The Kafka Connect image was tested with its
 plugins on Apache's Kafka image instead of Strimzi's.
 
 ## Known limits
 
+- The self-hosted model is small (Qwen3-0.6B on CPU). As the analytics fallback it may be too slow or fail to write a valid
+  plan; the run then stops and says why. Use a larger model for real work.
+- A published dashboard reruns its queries on live data, so its figures can later differ from the approved ones.
+- Small groups are hidden within one query. Comparing several queries can still isolate a few records.
 - MetricFlow's ClickHouse support is experimental upstream. Its results are compared with hand-written SQL in the tests.
 - Nothing alerts on `credit.dlq`. A record the stream cannot process waits there until someone looks.
 - The kagent UI and its A2A endpoint have no login; NetworkPolicies are what protects them.

@@ -144,7 +144,7 @@ def test_server_workload(name):
 
 def test_every_workload_is_non_root_bounded_and_probed():
     deployments = [o for o in [*OBJECTS, *GATEWAY_OBJECTS] if o["kind"] == "Deployment"]
-    assert len(deployments) == 5
+    assert len(deployments) == 6
     for deployment in deployments:
         pod = deployment["spec"]["template"]["spec"]
         [container] = pod["containers"]

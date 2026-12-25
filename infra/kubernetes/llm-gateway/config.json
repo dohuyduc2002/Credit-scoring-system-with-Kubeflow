@@ -1,0 +1,99 @@
+{
+  "$schema": "https://www.getbifrost.ai/schema",
+  "version": 2,
+  "source_of_truth": "config.json",
+  "client": {
+    "enforce_auth_on_inference": true,
+    "allow_direct_keys": false,
+    "enable_logging": false,
+    "disable_content_logging": true,
+    "initial_pool_size": 100,
+    "max_request_body_size_mb": 2,
+    "whitelisted_routes": ["/metrics"]
+  },
+  "config_store": {"enabled": true, "type": "sqlite", "config": {"path": "config.db"}},
+  "logs_store": {"enabled": false},
+  "providers": {
+    "vllm": {
+      "keys": [
+        {
+          "name": "self-hosted",
+          "value": "",
+          "weight": 1,
+          "models": ["*"],
+          "vllm_key_config": {"url": "env.SELF_HOSTED_LLM_URL", "model_name": "credit-llm"}
+        }
+      ],
+      "network_config": {
+        "allow_private_network": true,
+        "max_retries": 0,
+        "default_request_timeout_in_seconds": 110
+      }
+    },
+    "external": {
+      "keys": [
+        {
+          "name": "external",
+          "value": "env.EXTERNAL_LLM_API_KEY",
+          "weight": 1,
+          "models": ["*"],
+          "aliases": {"analytics": "replace-with-model-name"}
+        }
+      ],
+      "network_config": {
+        "base_url": "https://llm.example.com",
+        "max_retries": 1,
+        "default_request_timeout_in_seconds": 60
+      },
+      "custom_provider_config": {"base_provider_type": "openai"}
+    }
+  },
+  "governance": {
+    "virtual_keys": [
+      {
+        "id": "credit-review",
+        "name": "credit-review",
+        "value": "env.BIFROST_KEY_REVIEW",
+        "provider_configs": [
+          {"provider": "vllm", "weight": 1, "allowed_models": ["credit-llm"], "key_ids": ["*"]}
+        ]
+      },
+      {
+        "id": "analytics",
+        "name": "analytics",
+        "value": "env.BIFROST_KEY_ANALYTICS",
+        "provider_configs": [
+          {"provider": "external", "weight": null, "allowed_models": ["*"], "key_ids": ["*"]},
+          {"provider": "vllm", "weight": null, "allowed_models": ["credit-llm"], "key_ids": ["*"]}
+        ]
+      }
+    ],
+    "routing_rules": [
+      {
+        "id": "analytics",
+        "name": "analytics",
+        "cel_expression": "model == \"analytics\"",
+        "targets": [{"provider": "external", "model": "analytics", "weight": 1}],
+        "fallbacks": ["vllm/credit-llm"],
+        "scope": "virtual_key",
+        "scope_id": "analytics",
+        "priority": 0
+      }
+    ],
+    "auth_config": {
+      "is_enabled": true,
+      "admin_username": "env.BIFROST_ADMIN_USERNAME",
+      "admin_password": "env.BIFROST_ADMIN_PASSWORD"
+    }
+  },
+  "framework": {
+    "pricing": {
+      "pricing_url": "file://./empty.json",
+      "model_parameters_url": "file://./empty.json",
+      "mcp_library_url": "file://./empty.json",
+      "mcp_library_sync_interval": 0,
+      "live_models_sync_interval": 0
+    }
+  },
+  "encryption_key": "env.BIFROST_ENCRYPTION_KEY"
+}

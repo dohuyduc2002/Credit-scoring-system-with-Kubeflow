@@ -26,6 +26,7 @@ IMAGES = {
     "confluentinc/cp-schema-registry": "{cp_schema_registry}",
     "confluentinc/cp-kafka-connect": "{cp_kafka_connect}",
     "ghcr.io/kafbat/kafka-ui": "v{kafka_ui}",
+    "maximhq/bifrost": "v{bifrost}",
 }
 # Python distribution -> versions.yaml key.
 PACKAGES = {
@@ -37,6 +38,7 @@ PACKAGES = {
     "kfp-kubernetes": "kfp_sdk", "kserve": "kserve", "opentelemetry-api": "opentelemetry_sdk",
     "opentelemetry-sdk": "opentelemetry_sdk",
     "opentelemetry-exporter-otlp-proto-grpc": "opentelemetry_sdk",
+    "langchain": "langchain", "langgraph": "langgraph",
 }  # fmt: skip
 
 
@@ -105,6 +107,22 @@ def test_terraform_pins_match(module):
     assert f'version = "{VERSIONS[provider]}"' in text
     workflow = (ROOT / ".github/workflows/ci.yaml").read_text()
     assert f'terraform_version: "{VERSIONS["terraform"]}"' in workflow
+
+
+def test_bifrost_is_one_image_everywhere():
+    """Deployment, local stack, CI image and test binary: the same tag and digest."""
+    kustomization = (INFRA / "kubernetes/llm-gateway/kustomization.yaml").read_text()
+    [digest] = re.findall(r"digest: (sha256:[0-9a-f]{64})", kustomization)
+    assert f"newTag: v{VERSIONS['bifrost']}\n" in kustomization
+    reference = f"maximhq/bifrost:v{VERSIONS['bifrost']}@{digest}"
+    for path in ("docker/compose.yaml", "jenkins/Dockerfile.agent", "jenkins/install-tools.sh"):
+        assert reference in (INFRA / path).read_text(), path
+
+
+def test_the_analytics_packages_are_pinned():
+    project = tomllib.loads((ROOT / "ai_platform/analytics/pyproject.toml").read_text())["project"]
+    for package in ("langchain", "langgraph"):
+        assert f"{package}=={VERSIONS[package]}" in project["dependencies"]
 
 
 def test_ci_tools_match():

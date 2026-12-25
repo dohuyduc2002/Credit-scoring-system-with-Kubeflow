@@ -24,14 +24,17 @@ spec:
       args:
         - --backend=vllm
         - --dtype=float32
-        - --max-model-len=8192
+        # The longest analytics prompt is about 12k tokens, plus 4k of output.
+        - --max-model-len=20480
         - --enable-auto-tool-choice
         - --tool-call-parser=hermes
       env:
-        - name: VLLM_CPU_KVCACHE_SIZE # GiB
-          value: "1"
+        # GiB. One full request needs 20480 tokens x 224 KiB (28 layers, 8 heads of 128, float32) = 4.4;
+        # with less, vLLM refuses to start.
+        - name: VLLM_CPU_KVCACHE_SPACE
+          value: "5"
         - name: HF_HOME
           value: /tmp/huggingface
       resources:
-        requests: {cpu: "2", memory: 6Gi}
-        limits: {cpu: "4", memory: 8Gi}
+        requests: {cpu: "2", memory: 10Gi}
+        limits: {cpu: "4", memory: 12Gi}

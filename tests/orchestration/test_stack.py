@@ -27,6 +27,7 @@ ONE_SHOT = {
     "connectors",
     "flink-job",
     "feast-apply",
+    "analytics-init",
 }
 SECRET = re.compile(
     r"(?!.*_FILE$).*(?:PASSWORD|REDISCLI_AUTH|SECRET|FERNET|JWT_TOKEN|ACCESS_KEY|ENCRYPTION|DB_PASS$)"
@@ -41,7 +42,8 @@ def stack(tmp_path_factory) -> dict:
     env_file.write_text(re.sub(r"=$", "=Dummy0value", EXAMPLE, flags=re.MULTILINE))
     rendered = subprocess.run(
         ["docker", "compose", "--env-file", str(env_file), "-f", str(DOCKER / "compose.yaml")]
-        + ["--profile", "openmetadata", "--profile", "streaming", "config", "--format", "json"],
+        + ["--profile", "openmetadata", "--profile", "streaming", "--profile", "analytics"]
+        + ["config", "--format", "json"],
         check=True,
         capture_output=True,
         text=True,
@@ -107,6 +109,17 @@ def test_images_follow_versions_yaml(stack):
     assert f"apache/airflow:{data['airflow']}-python{versions['python']}" in airflow
     assert f"astronomer-cosmos=={data['astronomer_cosmos']}" in airflow
     assert f"mlflow:v{versions['ml']['mlflow']}" in (DOCKER / "mlflow.Dockerfile").read_text()
+    assert any(i.startswith(f"maximhq/bifrost:v{versions['agents']['bifrost']}@sha256:") for i in images)
+
+
+def test_the_local_llm_gateway_runs_the_cluster_configuration(stack):
+    mounted = {v["target"]: v["source"] for v in stack["bifrost"]["volumes"]}
+    assert mounted["/app/data/config.json"] == str(ROOT / "infra/kubernetes/llm-gateway/config.json")
+    assert stack["bifrost"]["working_dir"] == "/app/data"
+    # One local user: semantic-mcp takes the analytics key as its token.
+    api, semantic = stack["analytics-api"]["environment"], stack["semantic-mcp"]["environment"]
+    assert api["GATEWAY_API_KEY"] == semantic["MCP_AUTH_TOKEN"]
+    assert api["LLM_BASE_URL"] == "http://bifrost:8080/v1"
 
 
 @pytest.mark.parametrize("dockerfile", sorted(DOCKER.glob("*Dockerfile")), ids=lambda p: p.name)

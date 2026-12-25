@@ -1,4 +1,4 @@
-"""The released gateway binary with the deployed configuration, real MCP servers and a scripted model."""
+"""The released gateway binaries with the deployed configurations, real MCP servers and scripted models."""
 
 import time
 
@@ -23,7 +23,10 @@ def tools_of(gateway, route, caller):
     return {tool.name for tool in listed.tools}
 
 
-@pytest.mark.parametrize("path", ["/v1/chat/completions", "/mcp/credit", "/mcp/insights"])
+@pytest.mark.parametrize(
+    "path",
+    ["/v1/chat/completions", "/analytics/v1/chat/completions", "/mcp/credit", "/mcp/insights", "/mcp/semantic"],
+)
 def test_every_route_rejects_callers_without_a_known_key(gateway, model, path):
     for headers in ({}, {"Authorization": "Bearer not-a-key"}):
         assert httpx.post(f"{gateway.url}{path}", headers=headers, json=CHAT).status_code == 401
@@ -74,7 +77,9 @@ def test_model_calls_are_the_coordinators_and_capped(gateway, model):
     assert response.status_code == 200, response.text
     [(path, headers, body)] = model.requests
     assert path == "/openai/v1/chat/completions"
-    assert body["max_tokens"] == 1024
+    # Bifrost sends the limit under its current OpenAI name; the request asked for 99999.
+    assert body["max_completion_tokens"] == 1024 and "max_tokens" not in body
+    assert body["model"] == "credit-llm"
     assert KEYS["COORDINATOR"] not in str(headers), "the caller's key must not reach the model server"
 
 
@@ -175,7 +180,8 @@ def test_health_based_failover_moves_to_the_second_backend(start_gateway, model)
         ]
 
     try:
-        gateway = start_gateway(edit)
+        # Past Bifrost: this is about the gateway's own failover.
+        gateway = start_gateway(edit, LLM_HOST=model.url.removeprefix("http://"))
         statuses = [chat(gateway).status_code for _ in range(3)]
         assert statuses[-2:] == [200, 200], statuses
         assert len(dead.requests) <= 2 and len(model.requests) >= 2
