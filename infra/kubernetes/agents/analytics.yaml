@@ -27,6 +27,7 @@ spec:
     metadata:
       labels: *labels
     spec:
+      enableServiceLinks: false
       serviceAccountName: analytics-api
       automountServiceAccountToken: false
       securityContext:

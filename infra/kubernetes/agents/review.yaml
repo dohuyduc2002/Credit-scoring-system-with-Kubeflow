@@ -23,6 +23,7 @@ spec:
     metadata:
       labels: *api
     spec:
+      enableServiceLinks: false
       serviceAccountName: credit-review
       automountServiceAccountToken: false
       securityContext:
@@ -91,6 +92,7 @@ spec:
     metadata:
       labels: *worker
     spec:
+      enableServiceLinks: false
       serviceAccountName: credit-review
       automountServiceAccountToken: false
       securityContext:

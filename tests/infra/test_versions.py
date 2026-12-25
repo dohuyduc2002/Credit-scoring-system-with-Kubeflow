@@ -128,3 +128,9 @@ def test_the_analytics_packages_are_pinned():
 def test_ci_tools_match():
     script = (INFRA / "jenkins/install-tools.sh").read_text()
     assert f"version={VERSIONS['clickhouse']}\n" in script
+
+
+@pytest.mark.parametrize("name", ["packages.yml", "package-lock.yml"])
+def test_dbt_package_pins_match(name):
+    text = (ROOT / "data_platform/dbt" / name).read_text()
+    assert re.findall(r"revision: (\S+)", text) == [VERSIONS["dbt_context_engineering_commit"]]

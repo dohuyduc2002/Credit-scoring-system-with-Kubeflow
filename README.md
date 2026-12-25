@@ -97,6 +97,11 @@ scope → hypothesize → plan → [approve] → analyse → validate → insigh
 - **Strategies are skills.** Trend, segment, root-cause and concentration analysis are `SKILL.md` files, loaded when chosen.
 - **Runs survive restarts.** LangGraph checkpoints in PostgreSQL hold a run while it waits at a gate.
 
+**Context is modelled too.** MetricFlow stays the only source of numbers. The text the agent may read (policy
+sections, metric definitions, gold table caveats) is built by dbt with
+[`dbt_context_engineering`](https://docs.getdbt.com/blog/dbt-context-engineering) into the `context` database: chunked,
+embedded, tested to be verbatim in its source, and searched with `semantic-mcp`'s `search_context`.
+
 **Two gateways.** agentgateway decides who may call: a key and tool allow-list per agent, limits, timeouts and traces.
 Bifrost decides which model answers. NetworkPolicies block the direct paths.
 
@@ -125,6 +130,7 @@ Versions are pinned in [`versions.yaml`](versions.yaml), and tests fail when a m
 | Layer | Technologies |
 |---|---|
 | Batch data | Airflow 3.4, dbt 1.12 on ClickHouse 26.12, MetricFlow, Metabase 0.66, OpenMetadata 2.1, SeaweedFS |
+| Agent context | dbt_context_engineering 0.2 on ClickHouse (own macros), MetricFlow definitions, `search_context` over MCP |
 | Streaming | Strimzi 1.4 (Kafka 4.3), Debezium 3.8, Flink 2.4, Avro with a schema registry |
 | ML | Kubeflow 26.10, KFP, KServe 0.21, MLflow 3.19, Feast 0.69 on Redis 8.8, scikit-learn, XGBoost, LightGBM |
 | Agents | kagent 1.1 on Agent Substrate, LangChain 1.7, LangGraph 1.3, agentgateway 1.8, Bifrost 2.9, MCP, A2A, vLLM, pgvector |
@@ -259,6 +265,10 @@ plugins on Apache's Kafka image instead of Strimzi's.
 - A published dashboard reruns its queries on live data, so its figures can later differ from the approved ones.
 - Small groups are hidden within one query. Comparing several queries can still isolate a few records.
 - MetricFlow's ClickHouse support is experimental upstream. Its results are compared with hand-written SQL in the tests.
+- `search_context` uses a free offline embedding by default. It matches words and parts of words, not meaning: it knows
+  no synonyms ("rejection letter" does not find the notice of decline), and "affordable instalment" ranks the
+  affordability policy third, after the instalment metric and table. Set a real embedding model for meaning (see the data
+  platform guide).
 - Nothing alerts on `credit.dlq`. A record the stream cannot process waits there until someone looks.
 - The kagent UI and its A2A endpoint have no login; NetworkPolicies are what protects them.
 - The model uses gender and family status, as the original project did. Whether that is lawful depends on the jurisdiction:

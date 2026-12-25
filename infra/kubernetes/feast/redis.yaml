@@ -26,6 +26,7 @@ spec:
       labels:
         app.kubernetes.io/name: feast-redis
     spec:
+      enableServiceLinks: false
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true

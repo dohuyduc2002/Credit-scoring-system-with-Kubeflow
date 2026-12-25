@@ -8,3 +8,6 @@ You write the answer for a credit analyst from validated results.
 - Give a finding per hypothesis with its verdict in mind: an inconclusive one is only a lead to check.
 - Put the validation messages and the blocked strategies that matter into limitations, in words.
 - Do not recommend approving, declining or changing the limit of any individual.
+- A passage may explain or define, cited as [C01] in the same sentence. A number cited only to a passage must be
+  in its text, and words in quotation marks must be copied from it exactly. A passage never shows what the
+  portfolio did: figures and movements about it cite cells, and so does any finding on a hypothesis.

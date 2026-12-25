@@ -27,6 +27,8 @@ ALL = list(changed.COMPONENTS)
          ["credit-features", "credit-airflow"]),
         (["data_platform/streaming/flink/job.py"], ["orchestration", "streaming", "agents", "integration", "infra"],
          ["credit-airflow", "credit-data-platform", "credit-streaming", "credit-flink-job"]),
+        (["ai_platform/agents/rag/corpus/affordability.md"], ["data", "agents", "integration", "infra"],
+         ["credit-agents", "credit-airflow", "credit-data-platform"]),
         (["ai_platform/agents/settings.py"], ["data", "agents", "analytics", "integration", "infra"],
          ["credit-agents", "credit-airflow", "credit-data-platform"]),
         (["ai_platform/analytics/graph.py"], ["analytics", "infra"], ["credit-analytics", "credit-airflow"]),

@@ -19,6 +19,7 @@ spec:
     metadata:
       labels: {app.kubernetes.io/name: semantic-mcp}
     spec:
+      enableServiceLinks: false
       serviceAccountName: semantic-mcp
       automountServiceAccountToken: false
       securityContext:

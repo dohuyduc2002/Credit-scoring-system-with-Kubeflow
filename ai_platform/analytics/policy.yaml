@@ -13,3 +13,4 @@ output_retries: 2     # invalid structured answer from a model
 clarify_rounds: 2
 run_failures: 3       # crashed or failed attempts before a run is stopped
 model_rows: 60        # result rows sent to a model; code always works on all of them
+context_passages: 5   # definitions and caveats retrieved per question, 1 to 8

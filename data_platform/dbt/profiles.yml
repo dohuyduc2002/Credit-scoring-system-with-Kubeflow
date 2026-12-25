@@ -8,7 +8,8 @@ credit_platform:
       port: "{{ env_var('CLICKHOUSE_PORT', '8123') | as_number }}"
       user: "{{ env_var('CLICKHOUSE_USER', 'default') }}"
       password: "{{ env_var('CLICKHOUSE_PASSWORD', '') }}"
-      schema: silver
+      # semantic-mcp compiles its search query with 'system', a database its read-only account can see.
+      schema: "{{ env_var('DBT_SCHEMA', 'silver') }}"
       threads: 4
       # Applied to every dbt and MetricFlow session.
       custom_settings:

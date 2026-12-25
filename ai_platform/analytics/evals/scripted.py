@@ -144,6 +144,9 @@ def insight(data: dict) -> dict:
                     "confidence": "medium",
                 }
             )
+    for passage in data.get("passages", [])[:1]:
+        text = f"Background for this question is in the passage [{passage['id']}]."
+        findings.append({"hypothesis": None, "text": text, "confidence": "low"})
     return {"headline": "What moved in the portfolio", "findings": findings, "limitations": []}
 
 

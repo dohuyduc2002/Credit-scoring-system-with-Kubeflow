@@ -1,5 +1,6 @@
-"""Build silver and gold in ClickHouse with dbt (tests after each model), publish the metrics,
-copy them to the application database, then load the online feature store.
+"""Build silver, gold and the agents' search context in ClickHouse with dbt (tests after each
+model), publish the metrics, copy them to the application database, then load the online feature
+store.
 
 dbt never reads bronze while dp1 is swapping its partitions (see dp1_landing_to_bronze)."""
 
@@ -72,6 +73,11 @@ def dp2_bronze_to_gold() -> None:
         )
         return loading == 0
 
+    # The policies ship with the image; dbt models them for search with the metric definitions.
+    @task
+    def load_policies() -> None:
+        run_module("data", "data_platform.ingestion", ["load-policies"])
+
     @task
     def publish_metrics() -> None:
         run_module("data", "data_platform.ingestion", ["publish-metrics"])
@@ -97,6 +103,7 @@ def dp2_bronze_to_gold() -> None:
         apply_features(),
         materialize_features(),
     )
+    load_policies() >> transform
 
 
 dp2_bronze_to_gold()

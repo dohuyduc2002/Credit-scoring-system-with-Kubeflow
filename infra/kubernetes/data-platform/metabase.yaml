@@ -27,6 +27,7 @@ spec:
       labels:
         app.kubernetes.io/name: metabase
     spec:
+      enableServiceLinks: false
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true

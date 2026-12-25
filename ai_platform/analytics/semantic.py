@@ -50,5 +50,8 @@ class SemanticLayer:
     def list_metrics(self) -> dict:
         return self.call("list_metrics", {})
 
+    def search_context(self, question: str, limit: int) -> dict:
+        return self.call("search_context", {"question": question, "limit": limit})
+
     def query(self, query: dict) -> dict:
         return self.call("query_metric", {k: v for k, v in query.items() if v not in (None, [])})

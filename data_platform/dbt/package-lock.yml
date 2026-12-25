@@ -1,0 +1,5 @@
+packages:
+  - git: https://github.com/dbt-labs/dbt-context-engineering.git
+    name: dbt_context_engineering
+    revision: cbf22ec5189260f8cf23d27d8640c63641de1c70
+sha1_hash: 2a2fd9d6f21c8e191a93b2fda77dcd01b2699ce3

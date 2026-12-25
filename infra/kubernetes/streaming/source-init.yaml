@@ -11,6 +11,7 @@ spec:
     metadata:
       labels: {app.kubernetes.io/name: loan-system-init}
     spec:
+      enableServiceLinks: false
       restartPolicy: OnFailure
       automountServiceAccountToken: false
       securityContext:

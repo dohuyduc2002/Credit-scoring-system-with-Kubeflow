@@ -1,9 +1,14 @@
 # Analytics agent
 
-A question about the credit portfolio goes through scope, hypotheses, a query plan, analysis, validation,
-insight and a dashboard proposal. A person decides at `clarify` (only for an ambiguous question), `plan`,
+A question about the credit portfolio goes through scope, context, hypotheses, a query plan, analysis,
+validation, insight and a dashboard proposal. A person decides at `clarify` (only for an ambiguous question), `plan`,
 `insight` and `publish`. Models propose; code queries, computes, checks and publishes. The binding
 description is in `docs/architecture/PLATFORM_CONTRACT.md`.
+
+The context step asks `search_context` (semantic-mcp) for policy text, metric definitions and model caveats.
+The planner reads them and the analyst and insight roles may cite them as `[C01]`; code checks the id, the
+numbers and the quotes. Portfolio figures and verdicts still need MetricFlow cells. If the search fails, the run
+continues and says so in its limitations.
 
 ## Settings
 

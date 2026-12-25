@@ -165,7 +165,7 @@ def test_a_replica_killed_mid_run_is_resumed_from_its_checkpoint(make_service, a
         assert time.monotonic() < deadline
         time.sleep(0.05)
     assert resumed.store.get(analysis_id)["gate"]["gate"] == "plan"
-    # Scope and hypotheses came from the checkpoint.
+    # Scope, context and hypotheses came from the checkpoint.
     assert model.roles() == ["planner"]
 
 

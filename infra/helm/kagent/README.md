@@ -20,9 +20,11 @@ helm upgrade --install substrate-crds oci://ghcr.io/kagent-dev/substrate/helm/su
 
 # inside the substrate checkout
 go run ./cmd/ate-setup create podcertificate-controller-cas
+go run ./cmd/ate-setup create jwt-authority-pool
 go run ./cmd/ate-setup create actor-id-ca-pool
 go run ./cmd/ate-setup create actor-id-ca-certs
 go run ./cmd/ate-setup create egress-mitm-ca-pool
+go run ./cmd/ate-setup create api-authentication-config   # trusts this cluster's service account issuer
 
 helm upgrade --install substrate-podcert oci://ghcr.io/kagent-dev/substrate/helm/substrate-podcert \
   --version 1.1.0 --namespace podcertificate-controller-system --create-namespace --wait --timeout=5m

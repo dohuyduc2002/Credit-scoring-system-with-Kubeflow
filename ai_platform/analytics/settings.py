@@ -35,6 +35,7 @@ class Policy:
     clarify_rounds: int
     run_failures: int
     model_rows: int
+    context_passages: int
 
 
 POLICY = Path(__file__).with_name("policy.yaml")

@@ -1,7 +1,9 @@
-"""semantic-mcp: governed metrics over the warehouse, aggregates only.
+"""semantic-mcp: governed metrics over the warehouse, aggregates only, and search over the text that
+explains them (policies, metric definitions, table caveats).
 
 ``python -m data_platform.semantic.server``. Environment: MCP_AUTH_TOKEN, CLICKHOUSE_HOST/PORT/
-USER/PASSWORD, PORT (8080), SEMANTIC_QUERY_TIMEOUT_SECONDS (30).
+USER/PASSWORD, PORT (8080), SEMANTIC_QUERY_TIMEOUT_SECONDS (30), EMBEDDING_MODEL
+(local-hashing-v2, as the dbt build), SEARCH_CONTEXT_MIN_SCORE.
 """
 
 from __future__ import annotations
@@ -16,6 +18,7 @@ from pydantic import BaseModel, Field
 from data_platform.ingestion.metrics import project_copy
 from data_platform.semantic.catalog import GRAINS, TIME
 from data_platform.semantic.layer import MAX_LIMIT, Filter, SemanticLayer
+from data_platform.semantic.search import ContextSearch
 
 
 class Dimension(BaseModel):
@@ -62,7 +65,21 @@ class Lineage(BaseModel):
     description: str
 
 
-def build_server(layer: SemanticLayer) -> MCPServer:
+class Passage(BaseModel):
+    id: str
+    source_type: Literal["policy", "metric", "model"]
+    title: str
+    text: str
+    citation_url: str | None
+    score: float
+
+
+class SearchResult(BaseModel):
+    embedding_model: str
+    passages: list[Passage]
+
+
+def build_server(layer: SemanticLayer, context: ContextSearch) -> MCPServer:
     server = MCPServer("semantic-mcp", version="1.0.0")
 
     def list_metrics() -> MetricList:
@@ -118,6 +135,19 @@ def build_server(layer: SemanticLayer) -> MCPServer:
             description=found.description,
         )
 
+    def search_context(
+        question: str,
+        source_types: list[Literal["policy", "metric", "model"]] | None = None,
+        limit: int = 5,
+    ) -> SearchResult:
+        return SearchResult(**context.search(question, source_types, limit))
+
+    add_tool(
+        server,
+        search_context,
+        "Passages of credit policies, metric definitions and table caveats that match a question "
+        "(3 to 500 characters, at most 8), best first. Text only, never data.",
+    )
     add_tool(
         server,
         list_metrics,
@@ -140,7 +170,7 @@ def build_server(layer: SemanticLayer) -> MCPServer:
 def main() -> None:
     with project_copy() as (project, _):
         layer = SemanticLayer(project)
-        serve(build_server(layer), layer.ready)
+        serve(build_server(layer, ContextSearch(project)), layer.ready)
 
 
 if __name__ == "__main__":

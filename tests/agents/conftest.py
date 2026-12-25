@@ -294,9 +294,9 @@ def model():
 
 
 def semantic_stub() -> MCPServer:
-    """The three tools of semantic-mcp (contract), without a warehouse: the gateway's rules are under test."""
+    """The tools of semantic-mcp (contract), without a warehouse: the gateway's rules are under test."""
     server = MCPServer("semantic-mcp")
-    for name in ("list_metrics", "query_metric", "metric_lineage"):
+    for name in ("list_metrics", "query_metric", "metric_lineage", "search_context"):
 
         def tool(name: str = name) -> dict:
             return {"tool": name}

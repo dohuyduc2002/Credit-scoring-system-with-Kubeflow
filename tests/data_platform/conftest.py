@@ -38,11 +38,14 @@ def landing(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 @pytest.fixture(scope="session")
 def warehouse(warehouse_env: None, landing: Path) -> Path:
-    """Both landing batches loaded and `dbt build` (models, snapshot, all dbt tests) passed."""
+    """Both landing batches and the policies loaded, and `dbt build` (models, snapshot, all dbt
+    tests) passed."""
     from data_platform.ingestion.load import load
     from data_platform.ingestion.metrics import run_dbt_tool
+    from data_platform.ingestion.policies import load_policies
 
     load(str(landing), "main")
     load(str(landing / "late"), "late")
+    load_policies()
     run_dbt_tool("dbt", "build")
     return landing

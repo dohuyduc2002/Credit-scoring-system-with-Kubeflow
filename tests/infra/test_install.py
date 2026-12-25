@@ -107,6 +107,15 @@ def test_the_agent_platform_is_applied_behind_its_gateway(full_run):
                     "kubernetes/agents/worker-pool", "kubernetes/agent-gateway/dashboard"]  # fmt: skip
 
 
+def test_every_substrate_credential_is_created_before_its_chart(full_run):
+    commands = [" ".join(call) for call in calls(full_run[0])]
+    created = [c.split()[-1] for c in commands if c.startswith("go run ./cmd/ate-setup create")]
+    assert created == ["podcertificate-controller-cas", "jwt-authority-pool", "actor-id-ca-pool",
+                       "actor-id-ca-certs", "egress-mitm-ca-pool", "api-authentication-config"]  # fmt: skip
+    last = max(i for i, c in enumerate(commands) if "ate-setup create" in c)
+    assert last < next(i for i, c in enumerate(commands) if "substrate-podcert" in c)
+
+
 def test_the_source_schema_exists_before_the_connector(full_run):
     commands = [" ".join(call).replace(f"{INFRA}/", "") for call in calls(full_run[0])]
     order = [

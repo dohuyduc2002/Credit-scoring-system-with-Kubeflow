@@ -7,10 +7,25 @@ model-paths: [models]
 macro-paths: [macros]
 snapshot-paths: [snapshots]
 test-paths: [tests]
+analysis-paths: [analyses]
 clean-targets: [target, dbt_packages]
 
 flags:
   send_anonymous_usage_stats: false
+
+# ClickHouse implementations of the package's dispatched macros are in macros/context_engineering.
+dispatch:
+  - macro_namespace: dbt_context_engineering
+    search_order: [credit_platform, dbt_context_engineering]
+
+vars:
+  # local-hashing-v2 is free, offline and lexical. Any other name goes to ClickHouse aiEmbed with the
+  # named collection embedding_credentials, and must be allowed with AI_FUNCTIONS_ENABLED=true.
+  embedding_model: "{{ env_var('EMBEDDING_MODEL', 'local-hashing-v2') }}"
+  embedding_credentials: "{{ env_var('EMBEDDING_CREDENTIALS', 'embedding_api') }}"
+  ai_functions_enabled: "{{ env_var('AI_FUNCTIONS_ENABLED', 'true' if env_var('EMBEDDING_MODEL', 'local-hashing-v2') == 'local-hashing-v2' else 'false') }}"
+  allow_full_reembed: false
+  chunk_target_tokens: 256
 
 models:
   credit_platform:
@@ -26,3 +41,20 @@ models:
       +engine: MergeTree()
       +contract:
         enforced: true
+    # Text for agents to search. An external model reads it: no applicant data may enter.
+    context:
+      +schema: context
+      +materialized: table
+      +engine: MergeTree()
+      +contract:
+        enforced: true
+  # Only its macros and generic tests are used.
+  dbt_context_engineering:
+    audit:
+      +enabled: false
+    monitoring:
+      +enabled: false
+
+data_tests:
+  dbt_context_engineering:
+    +enabled: false

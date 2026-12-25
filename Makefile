@@ -22,6 +22,9 @@ export CREDIT_VENVS ?= $(HOME)/.cache/credit-venvs
 # For suites that start real servers: a skipped test fails the target.
 NO_SKIPS = 2>&1 | awk '{ print; fflush() } /[0-9]+ skipped/ { found = 1 } END { exit found }'
 
+# The dbt packages of packages.yml, installed into the project that dbt parses.
+DBT_PACKAGES := data_platform/dbt/dbt_packages/dbt_context_engineering/dbt_project.yml
+
 .PHONY: lint test test-data test-orchestration test-ml test-features test-streaming test-agents test-analytics \
 	test-integration test-infra dbt-parse validate terraform-validate images push-images
 
@@ -34,13 +37,17 @@ lint:
 test: test-data test-orchestration test-ml test-features test-streaming test-agents test-analytics \
 	test-integration test-infra
 
-test-data:
+$(DBT_PACKAGES): data_platform/dbt/packages.yml data_platform/dbt/package-lock.yml
+	cd data_platform && $(UV) run --frozen dbt deps --project-dir dbt --profiles-dir dbt
+	touch $@
+
+test-data: $(DBT_PACKAGES)
 	$(UV) run --locked --project data_platform $(PYTEST_COV) pytest tests/data_platform -rs \
 		--cov=data_platform.generation --cov=data_platform.ingestion \
 		--cov=data_platform.storage --cov=data_platform.manifest --cov=data_platform.semantic --cov-fail-under=80 $(NO_SKIPS)
 
 # DAG, compose-stack, Metabase and OpenMetadata suites, each in its own environment.
-test-orchestration:
+test-orchestration: $(DBT_PACKAGES)
 	data_platform/orchestration/test.sh -rs $(NO_SKIPS)
 
 test-ml:
@@ -56,7 +63,7 @@ $(STREAMING_E2E_HOME)/.fetched: tests/streaming/e2e/fetch.py
 	touch $@
 
 # -m "" adds the end-to-end pipeline, which pytest.ini leaves out by default.
-test-streaming: $(STREAMING_E2E_HOME)/.fetched
+test-streaming: $(STREAMING_E2E_HOME)/.fetched $(DBT_PACKAGES)
 	$(UV) run --locked --project data_platform/streaming pytest -c tests/streaming/pytest.ini \
 		-m "" -rs tests/streaming $(NO_SKIPS)
 
@@ -70,13 +77,13 @@ test-analytics:
 		tests/analytics -rs --cov=ai_platform.analytics --cov-fail-under=80 $(NO_SKIPS)
 
 # The whole chain, every component in its own environment (tests/integration/README.md).
-test-integration: $(STREAMING_E2E_HOME)/.fetched
+test-integration: $(STREAMING_E2E_HOME)/.fetched $(DBT_PACKAGES)
 	tests/integration/test.sh -rs $(NO_SKIPS)
 
 test-infra:
 	$(INFRA_PYTEST) tests/infra
 
-dbt-parse:
+dbt-parse: $(DBT_PACKAGES)
 	cd data_platform && $(UV) run --frozen dbt parse --project-dir dbt --profiles-dir dbt
 
 validate:

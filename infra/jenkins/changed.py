@@ -51,6 +51,8 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("ai_platform/agents/server.py", ("data", "agents", "analytics", "integration")),
     ("ai_platform/agents/settings.py", ("data", "agents", "analytics", "integration")),
     ("ai_platform/agents/__init__.py", ("data", "agents", "analytics", "integration")),
+    # load-policies (data) reads the corpus and its chunker.
+    ("ai_platform/agents/rag/", ("data", "agents", "integration")),
     ("ai_platform/agents/", ("agents", "integration")),
     ("tests/agents/", ("agents", "integration")),
     ("infra/kubernetes/agents/", ("agents", "integration")),

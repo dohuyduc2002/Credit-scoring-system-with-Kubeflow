@@ -19,6 +19,7 @@ from ai_platform.agents.server import ToolFailure, build_app
 from data_platform import db
 from data_platform.ingestion.metrics import project_copy
 from data_platform.semantic.layer import Filter, SemanticLayer, literal
+from data_platform.semantic.search import ContextSearch
 from data_platform.semantic.server import build_server
 from data_platform.semantic.suppression import suppressed
 from tests.data_platform.metric_oracle import METRICS, expected, expected_cumulative
@@ -260,7 +261,7 @@ def test_identical_queries_are_cached_until_the_data_changes(layer):
 
 @pytest.fixture(scope="module")
 def url(layer) -> Iterator[str]:
-    app = build_app(build_server(layer), TOKEN, layer.ready)
+    app = build_app(build_server(layer, ContextSearch(layer.project)), TOKEN, layer.ready)
     sock = socket.socket()
     sock.bind(("127.0.0.1", 0))
     server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
@@ -299,7 +300,7 @@ def test_over_mcp(url):
         ("query_metric", {"metrics": ["nope"]}),
         *[("query_metric", {"metrics": ["late_payment_rate"], "group_by": [CONTRACT]})] * 8,
     )
-    assert sorted(tools) == ["list_metrics", "metric_lineage", "query_metric"]
+    assert sorted(tools) == ["list_metrics", "metric_lineage", "query_metric", "search_context"]
 
     listing = listing.structured_content
     catalogue = {m["name"]: m for m in listing["metrics"]}

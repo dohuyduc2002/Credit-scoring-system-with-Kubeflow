@@ -6,7 +6,12 @@ from ai_platform.analytics.settings import Policy
 
 
 def judge(
-    reading: StepReading, step: dict, results: dict, metrics: dict[str, str], policy: Policy
+    reading: StepReading,
+    step: dict,
+    results: dict,
+    metrics: dict[str, str],
+    policy: Policy,
+    passages: list[dict] | None = None,
 ) -> list[dict]:
     """One verdict per hypothesis of the step, downgraded where the cited cells cannot carry it."""
     given = {v.hypothesis: v for v in reading.verdicts}
@@ -61,7 +66,7 @@ def judge(
                 "step": step["id"],
                 "verdict": "inconclusive" if reason else verdict.verdict,
                 "cells": cited,
-                "note": "" if check_text(verdict.note, results) else verdict.note,
+                "note": "" if check_text(verdict.note, results, passages) else verdict.note,
                 "downgraded": reason,
             }
         )

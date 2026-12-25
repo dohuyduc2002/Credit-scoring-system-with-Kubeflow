@@ -1,8 +1,9 @@
 """The typed output of each model role. Values are checked again by code; a schema is not a guarantee."""
 
+import re
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 STRATEGIES = ("trend-driver", "segment-profile", "root-cause", "concentration")
 
@@ -62,6 +63,27 @@ class Plan(BaseModel):
     """Query steps that test the hypotheses."""
 
     steps: list[PlannedStep]
+
+
+class Passage(BaseModel):
+    source_type: Literal["policy", "metric", "model"]
+    title: str
+    text: str
+    citation_url: str | None = None
+
+    @field_validator("citation_url")
+    @classmethod
+    def link(cls, value: str | None) -> str | None:
+        """A web address or a path in this repository; other schemes could run in the reader's browser."""
+        if value and re.match(r"\s*(?!https?:)[a-z][a-z0-9+.-]*:", value, re.I):
+            return None
+        return value or None
+
+
+class Context(BaseModel):
+    """What search_context returns."""
+
+    passages: list[Passage]
 
 
 class Verdict(BaseModel):

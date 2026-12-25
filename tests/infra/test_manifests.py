@@ -75,6 +75,9 @@ def pod_problems(workload: dict) -> list[str]:
     spec = workload["spec"]["template"]["spec"]
     pod = spec.get("securityContext", {})
     problems = []
+    if spec.get("enableServiceLinks") is not False:
+        # A Service named clickhouse would otherwise set CLICKHOUSE_PORT to a tcp:// URL.
+        problems.append("reads Service variables")
     for container in spec["containers"] + spec.get("initContainers", []):
         context = {**pod, **container.get("securityContext", {})}
         resources = container.get("resources", {})
@@ -317,6 +320,7 @@ def test_the_read_only_account_cannot_write_and_sees_only_what_it_shows():
     assert users.findtext("users/credit_reader/profile") == "reader"
     assert [query.text for query in users.iter("query")] == [
         "GRANT SELECT ON gold.*",
+        "GRANT SELECT ON context.*",
         "GRANT SELECT ON system.parts",
         "GRANT SELECT ON stream.bureau_merged",
     ]
@@ -334,3 +338,19 @@ def test_the_self_hosted_model_has_cache_for_one_full_request():
     assert int(args["max-model-len"]) * token <= cache_gib * 2**30
     # The cache, the weights (about 2.8 GiB) and the server itself.
     assert int(model["resources"]["requests"]["memory"].removesuffix("Gi")) >= cache_gib + 5
+
+
+def test_clients_may_reach_the_port_model_traffic_arrives_on():
+    upstream = INFRA / "kubeflow/manifests/common/knative/knative-serving/base/upstream/net-istio.yaml"
+    service = next(o for o in yaml.safe_load_all(upstream.read_text())
+                   if o and (o["kind"], o["metadata"]["name"]) == ("Service", "knative-local-gateway"))  # fmt: skip
+    http = next(port for port in service["spec"]["ports"] if port["port"] == 80)
+    policy = network_policy("ml-serving/base", "allow-credit-clients-to-local-gateway")
+    allowed = [port["port"] for rule in policy["ingress"] for port in rule["ports"]]
+    assert allowed == [http["targetPort"]]
+
+
+def test_mlflow_can_write_its_metrics_and_runs_no_job_workers():
+    values = yaml.safe_load((INFRA / "helm/mlflow/values.yaml").read_text())
+    assert [mount["mountPath"] for mount in values["extraVolumeMounts"]] == ["/mlflow"]
+    assert values["extraEnvVars"]["MLFLOW_SERVER_ENABLE_JOB_EXECUTION"] == "false"

@@ -463,7 +463,8 @@ step_agents() {
   git clone --quiet --depth 1 --branch "v$kagent" https://github.com/kagent-dev/kagent "$src/kagent"
 
   chart substrate-crds ate-system substrate "$substrate"
-  for file in podcertificate-controller-cas actor-id-ca-pool actor-id-ca-certs egress-mitm-ca-pool; do
+  for file in podcertificate-controller-cas jwt-authority-pool actor-id-ca-pool actor-id-ca-certs \
+    egress-mitm-ca-pool api-authentication-config; do
     # Creating a CA that already exists fails; a rerun keeps the first one.
     (cd "$src/substrate" && go run ./cmd/ate-setup create "$file") ||
       echo "warning: ate-setup create $file failed (already present?)" >&2

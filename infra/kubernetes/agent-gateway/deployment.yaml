@@ -16,6 +16,7 @@ spec:
     metadata:
       labels: {app.kubernetes.io/name: agent-gateway}
     spec:
+      enableServiceLinks: false
       serviceAccountName: agent-gateway
       automountServiceAccountToken: false
       securityContext:

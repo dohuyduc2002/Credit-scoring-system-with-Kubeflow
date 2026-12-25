@@ -126,4 +126,4 @@ spec:
         - namespaceSelector:
             matchLabels: {kubernetes.io/metadata.name: llm-gateway}
       ports:
-        - {protocol: TCP, port: 8080}
+        - {protocol: TCP, port: 8081}

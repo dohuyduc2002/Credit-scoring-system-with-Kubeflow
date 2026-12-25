@@ -19,3 +19,12 @@ exposures:
     description: Consumes the chronological snapshot exported from the feature table.
     depends_on:
       - ref('feat_applicant_credit')
+
+  - name: agent_context
+    label: Agent context search (semantic-mcp search_context)
+    type: application
+    maturity: medium
+    owner: {name: data-platform}
+    description: Policy passages, metric definitions and table caveats that the analytics agent reads.
+    depends_on:
+      - ref('knowledge_base')

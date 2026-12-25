@@ -37,7 +37,7 @@ class DecisionRequest(BaseModel):
 def public(row: dict) -> dict:
     keys = ("analysis_id", "request_id", "question", "requested_by", "status", "stage", "gate",
             "stop_reason", "created_at", "updated_at")  # fmt: skip
-    empty = {"results": {}, "validation": [], "insight": None, "dashboard_url": None}
+    empty = {"results": {}, "validation": [], "insight": None, "passages": [], "dashboard_url": None}
     return {key: row[key] for key in keys} | (row["view"] or empty)
 
 

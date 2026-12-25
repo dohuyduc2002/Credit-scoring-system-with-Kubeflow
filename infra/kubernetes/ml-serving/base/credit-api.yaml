@@ -24,6 +24,7 @@ spec:
     metadata:
       labels: {app: credit-api}
     spec:
+      enableServiceLinks: false
       serviceAccountName: credit-api
       automountServiceAccountToken: false
       securityContext:

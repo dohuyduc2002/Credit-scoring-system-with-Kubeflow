@@ -17,6 +17,7 @@ spec:
     metadata:
       labels: {app.kubernetes.io/name: bifrost}
     spec:
+      enableServiceLinks: false
       serviceAccountName: bifrost
       automountServiceAccountToken: false
       securityContext:

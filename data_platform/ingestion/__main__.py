@@ -1,4 +1,4 @@
-"""CLI: python -m data_platform.ingestion <init|load|prepare-kaggle|publish-metrics|...>"""
+"""CLI: python -m data_platform.ingestion <init|load|load-policies|prepare-kaggle|publish-metrics|...>"""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ def main(argv: list[str] | None = None) -> None:
     load = commands.add_parser("load", help="load a landing batch into bronze")
     load.add_argument("--source", required=True, help="directory or s3://bucket/landing/<batch>")
     load.add_argument("--batch-id", required=True)
+    commands.add_parser("load-policies", help="credit policies -> bronze.policy_sections")
     kaggle = commands.add_parser("prepare-kaggle", help="Kaggle CSVs -> landing layout")
     kaggle.add_argument("--input", type=Path, required=True)
     kaggle.add_argument("--out", type=Path, required=True)
@@ -35,6 +36,10 @@ def main(argv: list[str] | None = None) -> None:
         from .load import load as load_batch
 
         result = load_batch(args.source, args.batch_id)
+    elif args.command == "load-policies":
+        from .policies import load_policies
+
+        result = load_policies()
     elif args.command == "prepare-kaggle":
         from .kaggle import prepare_kaggle
 

@@ -1,6 +1,7 @@
 version: 2
 models:
 - name: dim_applicant
+  description: 'Applicant attributes over time (slowly changing, type 2): valid_from, valid_to and is_current. Gender is kept for fairness review only; it is not a dimension that can be grouped or filtered by, and never a reason for a decision.'
   columns:
   - name: applicant_key
     data_type: String
@@ -39,6 +40,7 @@ models:
   - name: is_current
     data_type: Bool
 - name: dim_date
+  description: 'Calendar days. The time spine of the metrics.'
   time_spine:
     standard_granularity_column: date_day
   columns:
@@ -60,6 +62,7 @@ models:
   - name: is_weekend
     data_type: Bool
 - name: dim_contract_type
+  description: 'Contract types: cash, revolving and consumer loans.'
   columns:
   - name: contract_type_key
     data_type: String
@@ -77,6 +80,7 @@ models:
           - Consumer loans
           - XNA
 - name: fct_applications
+  description: 'One row per credit application. target is 1 when the applicant had payment difficulties and is null for applications without a known outcome, so rates count labelled applications only. The data is synthetic; application_date is derived from the applicant id when the source has none, so trends over time are not real history.'
   semantic_model: true
   config:
     meta:
@@ -213,6 +217,7 @@ models:
   - name: _ingested_at
     data_type: DateTime64(6, 'UTC')
 - name: fct_bureau_credits
+  description: 'Credits reported by the credit bureau, one row each. Only records dated on or before the application are kept.'
   columns:
   - name: sk_id_bureau
     data_type: Int64
@@ -244,6 +249,7 @@ models:
   - name: _ingested_at
     data_type: DateTime64(6, 'UTC')
 - name: fct_installments
+  description: 'Instalments of earlier credits. Late means paid after the due day; instalments without a payment date are unknown and left out of the late payment rate. Payments made after the application are left out.'
   semantic_model: true
   config:
     meta:
@@ -312,6 +318,7 @@ models:
   - name: _ingested_at
     data_type: DateTime64(6, 'UTC')
 - name: obt_application_risk
+  description: 'One wide row per application with its bureau and repayment history, for dashboards.'
   columns:
   - name: sk_id_curr
     data_type: Int64
@@ -362,6 +369,7 @@ models:
   - name: inst_late_payment_rate
     data_type: Nullable(Float64)
 - name: feat_applicant_credit
+  description: 'Model features per applicant as known at application time. History dated after the application never reaches a feature. Training and online scoring read it; it holds applicant data and is not offered to the analytics agent.'
   columns:
   - name: sk_id_curr
     data_type: Int64

@@ -1,0 +1,153 @@
+version: 2
+models:
+- name: documents
+  description: One row per policy section, MetricFlow metric and gold model. Definitions only, never data.
+  columns:
+  - name: document_id
+    data_type: String
+    data_tests:
+    - unique
+  - name: source_type
+    data_type: String
+    data_tests:
+    - accepted_values:
+        arguments:
+          values: [policy, metric, model]
+  - name: title
+    data_type: String
+  - name: section
+    data_type: String
+  - name: text
+    data_type: String
+    data_tests:
+    - not_null
+  - name: citation_url
+    data_type: String
+- name: sentences
+  description: The documents split after sentence punctuation that white space follows.
+  columns:
+  - name: sentence_id
+    data_type: String
+    data_tests:
+    - unique
+  - name: document_id
+    data_type: String
+    data_tests:
+    - relationships:
+        arguments:
+          to: ref('documents')
+          field: document_id
+  - name: sentence_index
+    data_type: UInt32
+  - name: sentence_text
+    data_type: String
+- name: chunks
+  description: Sentences packed into chunks of about chunk_target_tokens, with their document's metadata.
+  columns:
+  - name: chunk_id
+    data_type: String
+    data_tests:
+    - unique
+  - name: document_id
+    data_type: String
+    data_tests:
+    - relationships:
+        arguments:
+          to: ref('documents')
+          field: document_id
+  - name: chunk_seq
+    data_type: UInt64
+  - name: source_rows
+    data_type: Array(String)
+  - name: chunk_text
+    data_type: String
+    data_tests:
+    - dbt_context_engineering.grounded:
+        arguments:
+          source_text_column: source_text
+  - name: source_text
+    data_type: String
+  - name: token_estimate
+    data_type: UInt32
+  - name: exceeds_target
+    data_type: Bool
+    data_tests:
+    - dbt_context_engineering.no_oversized_chunks
+  - name: source_type
+    data_type: String
+  - name: title
+    data_type: String
+  - name: section
+    data_type: String
+  - name: citation_url
+    data_type: String
+  - name: content_hash
+    data_type: String
+- name: chunk_embeddings
+  description: The embedding of each chunk, kept up to date incrementally.
+  columns:
+  - name: chunk_id
+    data_type: String
+    data_tests:
+    - unique
+    - relationships:
+        arguments:
+          to: ref('chunks')
+          field: chunk_id
+  - name: source_type
+    data_type: String
+  - name: title
+    data_type: String
+  - name: section
+    data_type: String
+  - name: chunk_text
+    data_type: String
+  - name: citation_url
+    data_type: String
+  - name: content_hash
+    data_type: String
+  - name: embedding_model
+    data_type: String
+  - name: embedding_fn_fingerprint
+    data_type: String
+  - name: embedding
+    data_type: Array(Float32)
+- name: knowledge_base
+  description: What search_context of semantic-mcp searches.
+  columns:
+  - name: source_type
+    data_type: String
+    data_tests:
+    - accepted_values:
+        arguments:
+          values: [policy, metric, model]
+  - name: source_id
+    data_type: String
+    data_tests:
+    - unique
+    - relationships:
+        arguments:
+          to: ref('chunks')
+          field: chunk_id
+  - name: account_key
+    data_type: String
+  - name: text
+    data_type: String
+  - name: embedding
+    data_type: Array(Float32)
+  - name: ts
+    data_type: DateTime
+  - name: citation_url
+    data_type: String
+  - name: classification
+    data_type: String
+  - name: source_key
+    data_type: String
+  - name: content_hash
+    data_type: String
+  - name: title
+    data_type: String
+  - name: embedding_model
+    data_type: String
+  - name: embedding_fn_fingerprint
+    data_type: String

@@ -47,6 +47,8 @@ artifactRoot:
 
 extraEnvVars:
   MLFLOW_S3_ENDPOINT_URL: http://seaweedfs-all-in-one.data-platform:8333
+  # Runs LLM evaluation jobs, unused here, in processes that need 1.8 GB.
+  MLFLOW_SERVER_ENABLE_JOB_EXECUTION: "false"
 
 # MLflow 3 rejects unknown Host headers (DNS-rebinding protection).
 serverAllowedHosts:
@@ -60,6 +62,9 @@ serverAllowedHosts:
   - 127.0.0.1:5000
   - localhost:5000
 
+extraArgs:
+  workers: "2"
+
 resources:
   requests:
     cpu: 250m
@@ -68,13 +73,13 @@ resources:
     cpu: "1"
     memory: 2Gi
 
-# The root filesystem is read-only; the server needs a scratch directory.
+# The root filesystem is read-only, and the server keeps its Prometheus files in this directory.
 extraVolumes:
-  - name: tmp
+  - name: metrics
     emptyDir: {}
 extraVolumeMounts:
-  - name: tmp
-    mountPath: /tmp
+  - name: metrics
+    mountPath: /mlflow
 
 serviceMonitor:
   enabled: true

@@ -22,6 +22,7 @@ spec:
     metadata:
       labels: {app: kafka-ui}
     spec:
+      enableServiceLinks: false
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true

@@ -19,7 +19,15 @@ from ai_platform.analytics import checks, citations, verdicts
 from ai_platform.analytics.dashboard import build_spec, digest
 from ai_platform.analytics.llm import ModelAnswerInvalid, ask, delimit, prompt
 from ai_platform.analytics.loop import run as run_async
-from ai_platform.analytics.models import DashboardDraft, Hypotheses, Insight, Plan, Scope, StepReading
+from ai_platform.analytics.models import (
+    Context,
+    DashboardDraft,
+    Hypotheses,
+    Insight,
+    Plan,
+    Scope,
+    StepReading,
+)
 from ai_platform.analytics.plan import PROFILE_STEP, check_plan, metric_map, missing_roles, profile_step
 from ai_platform.analytics.semantic import QueryRefused, SemanticLayer
 from ai_platform.analytics.settings import Policy, load_policy
@@ -33,6 +41,7 @@ SCOPE_TOOLS = ("list_metrics", "metric_lineage")
 CAVEATS = {
     "time": "application_date is synthetic, so movements over time show how the pipeline works, not history",
     "default_rate": "default_rate covers only applications with a known outcome",
+    "context": "the policy and definition passages could not be searched, so none inform this analysis",
 }
 
 
@@ -47,6 +56,8 @@ class State(TypedDict, total=False):
     feedback: dict[str, list[str]]
     catalog: dict
     scope: dict
+    passages: list[dict]
+    context_error: bool
     hypotheses: list[dict]
     blocked: list[dict]
     plan: list[dict]
@@ -99,6 +110,28 @@ def _comments(state: State, stage: str) -> str:
     return delimit("analyst_comments", comments) if comments else ""
 
 
+def _passages(state: dict) -> str:
+    """Retrieved text for a prompt; runs from before the context step have none."""
+    keys = ("id", "source_type", "title", "text")
+    found = [{key: p[key] for key in keys} for p in state.get("passages", [])]
+    return delimit("passages", found) if found else ""
+
+
+def _used_passages(state: dict) -> list[dict]:
+    texts = [step["purpose"] for step in state.get("plan", [])]
+    for evidence in state.get("results", {}).values():
+        texts += [verdict["note"] for verdict in evidence.get("verdicts", [])]
+    if insight := state.get("insight"):
+        texts += [insight["headline"], *(f["text"] for f in insight["findings"]), *insight["limitations"]]
+    return citations.cited_passages(texts, state.get("passages", []))
+
+
+def _cited(content: dict, state: State) -> dict:
+    """Added only when something is cited, so the digest of an older run's gate does not change."""
+    used = _used_passages(state)
+    return content | {"passages": used} if used else content
+
+
 def _tables(evidence: dict, policy: Policy) -> dict:
     keep = ("columns", "incomplete_periods", "suppressed_groups", "grain")
     return {key: evidence.get(key) for key in keep} | {
@@ -119,6 +152,7 @@ class Workflow:
         for name in (
             "scope",
             "clarify",
+            "context",
             "hypothesize",
             "plan",
             "plan_gate",
@@ -199,7 +233,19 @@ class Workflow:
             return Command(update=update, goto="clarify")
         if not scope["metrics"]:
             return stop("no governed metric answers this question")
-        return Command(update=update, goto="hypothesize")
+        return Command(update=update, goto="context")
+
+    def context(self, state: State):
+        """Definitions and caveats help the analysis; only the metrics are essential to it."""
+        question = " ".join([state["question"], *state.get("clarifications", [])])[:500]
+        limit = self.policy.context_passages
+        try:
+            found = Context.model_validate(self.deps.semantic.search_context(question, limit))
+        except Exception:
+            log.warning("no context for analysis %s", state["analysis_id"], exc_info=True)
+            return Command(update={"passages": [], "context_error": True}, goto="hypothesize")
+        passages = [p.model_dump() | {"id": f"C{n:02d}"} for n, p in enumerate(found.passages[:limit], 1)]
+        return Command(update={"passages": passages, "context_error": False}, goto="hypothesize")
 
     def clarify(self, state: State):
         answer = _gate(state, "clarify", {"questions": state["scope"]["open_questions"]})
@@ -260,6 +306,7 @@ class Workflow:
                 delimit("analyst_answers", state.get("clarifications", [])),
                 delimit("catalog", catalog),
                 delimit("hypotheses", hypotheses),
+                _passages(state),
                 f"Last complete month in the data: {last_complete_month(catalog)}",
                 f"At most {self.policy.max_steps - 1} steps.",
                 _comments(state, "plan"),
@@ -270,6 +317,12 @@ class Workflow:
             feedback = "\n" + delimit("refused_because", errors) if errors else ""
             answer = self._ask("planner", Plan, system, user + feedback)
             steps, errors = check_plan(answer, catalog, hypotheses, self.policy)
+            errors += [
+                error
+                for step in steps
+                if citations.PASSAGE.search(step["purpose"])
+                for error in citations.check_text(step["purpose"], {}, state.get("passages"))
+            ]
             if not errors:
                 first = profile_step(catalog, state["scope"]["metrics"])
                 return Command(update={"plan": [first, *steps]}, goto="plan_gate")
@@ -277,7 +330,7 @@ class Workflow:
 
     def plan_gate(self, state: State):
         content = {"hypotheses": state["hypotheses"], "blocked": state["blocked"], "steps": state["plan"]}
-        answer = _gate(state, "plan", content)
+        answer = _gate(state, "plan", _cited(content, state))
         if answer["decision"] == "reject":
             return _rejected(answer)
         if answer["decision"] == "edit":
@@ -291,7 +344,8 @@ class Workflow:
 
     def _send(self, state: State, step: dict) -> Send:
         keys = ("catalog", "hypotheses", "question")
-        return Send("analyse", {"step": step} | {key: state[key] for key in keys})
+        shared = {key: state[key] for key in keys} | {"passages": state.get("passages", [])}
+        return Send("analyse", {"step": step} | shared)
 
     def analyse(self, task: dict):
         step, catalog = task["step"], task["catalog"]
@@ -311,6 +365,7 @@ class Workflow:
                 delimit("step", step),
                 delimit("hypotheses", [h for h in task["hypotheses"] if h["id"] in step["hypotheses"]]),
                 delimit("data", {step["id"]: _tables(evidence, self.policy)}),
+                _passages(task),
             ]
         )
         try:
@@ -319,7 +374,9 @@ class Workflow:
             reading = StepReading(verdicts=[])
         tested = {h["id"]: h["metric"] for h in task["hypotheses"]}
         results = {step["id"]: evidence}
-        evidence["verdicts"] = verdicts.judge(reading, step, results, tested, self.policy)
+        evidence["verdicts"] = verdicts.judge(
+            reading, step, results, tested, self.policy, task.get("passages")
+        )
         return {"results": {step["id"]: evidence}}
 
     def validate(self, state: State):
@@ -370,6 +427,8 @@ class Workflow:
             required.append(CAVEATS["time"])
         if any("default_rate" in q["metrics"] for q in queries):
             required.append(CAVEATS["default_rate"])
+        if state.get("context_error"):
+            required.append(CAVEATS["context"])
         return out + [item for item in required if item not in out]
 
     def insight(self, state: State):
@@ -383,6 +442,7 @@ class Workflow:
                 delimit("data", {k: _tables(v, self.policy) for k, v in sorted(state["results"].items())}),
                 delimit("validation", [f["message"] for f in state["findings"]]),
                 delimit("blocked", state["blocked"]),
+                _passages(state),
                 _comments(state, "insight"),
             ]
         )
@@ -391,7 +451,16 @@ class Workflow:
             feedback = "\n" + delimit("refused_because", errors) if errors else ""
             answer = self._ask("insight", Insight, system, user + feedback)
             texts = [answer.headline, *(f.text for f in answer.findings), *answer.limitations]
-            errors = [error for text in texts for error in citations.check_text(text, state["results"])]
+            errors = [
+                error
+                for text in texts
+                for error in citations.check_text(text, state["results"], state.get("passages"))
+            ]
+            errors += [
+                f"a passage cannot support a finding on {f.hypothesis}; cite a metric cell too"
+                for f in answer.findings
+                if f.hypothesis and citations.PASSAGE.search(f.text) and not citations.CITATION.search(f.text)
+            ]
             unknown = {f.hypothesis for f in answer.findings if f.hypothesis} - set(by_hypothesis)
             errors += [f"unknown hypothesis {name}" for name in sorted(unknown)]
             if not errors:
@@ -407,7 +476,7 @@ class Workflow:
     def insight_gate(self, state: State):
         items, _ = self._verdicts(state)
         content = {"insight": state["insight"], "verdicts": items, "validation": state["findings"]}
-        answer = _gate(state, "insight", content)
+        answer = _gate(state, "insight", _cited(content, state))
         if answer["decision"] == "reject":
             return _rejected(answer)
         if answer["decision"] == "edit":
@@ -454,7 +523,7 @@ class Workflow:
         content = {"spec": state["spec"], "digest": digest(state["spec"])}
         if state.get("publish_error"):
             content["last_error"] = state["publish_error"]
-        answer = _gate(state, "publish", content)
+        answer = _gate(state, "publish", _cited(content, state))
         if answer["decision"] == "reject":
             return _rejected(answer)
         if answer["decision"] == "edit":
@@ -504,5 +573,6 @@ def view(state: dict) -> dict:
         "results": results,
         "validation": state.get("findings", []),
         "insight": state.get("insight"),
+        "passages": _used_passages(state),
         "dashboard_url": (state.get("receipt") or {}).get("url"),
     }

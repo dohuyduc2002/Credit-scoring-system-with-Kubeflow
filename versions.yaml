@@ -26,6 +26,8 @@ data_platform:
   airflow_helm_chart: "1.22.0"
   astronomer_cosmos: "1.16.1"
   dbt_core: "1.12.8"
+  dbt_context_engineering: "0.2.0"  # github.com/dbt-labs/dbt-context-engineering tag, pinned by commit
+  dbt_context_engineering_commit: cbf22ec5189260f8cf23d27d8640c63641de1c70
   clickhouse: "26.12.6.9"          # latest stable; newest LTS is 26.8
   dbt_clickhouse: "1.10.4"
   dbt_metricflow: "0.16.0"         # metricflow 0.214.0, first release with (experimental) ClickHouse support

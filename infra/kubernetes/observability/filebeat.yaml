@@ -73,6 +73,7 @@ spec:
       labels:
         app.kubernetes.io/name: filebeat
     spec:
+      enableServiceLinks: false
       serviceAccountName: filebeat
       terminationGracePeriodSeconds: 30
       containers:

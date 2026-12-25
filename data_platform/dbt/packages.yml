@@ -1,0 +1,4 @@
+packages:
+  # A git commit (tag 0.2.0), not the hub version: hub.getdbt.com is not reachable from every build network.
+  - git: https://github.com/dbt-labs/dbt-context-engineering.git
+    revision: cbf22ec5189260f8cf23d27d8640c63641de1c70

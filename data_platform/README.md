@@ -1,7 +1,7 @@
 # Data platform
 
 Synthetic Home Credit data, the `bronze` loader, the dbt project `credit_platform`
-(silver, gold, SCD2 snapshot, MetricFlow semantic layer), the training snapshot export and the
+(silver, gold, SCD2 snapshot, MetricFlow semantic layer, the agents' search context), the training snapshot export and the
 copy of published metrics to Postgres. ClickHouse is the warehouse and dbt compute; PostgreSQL
 holds application state. Names follow [the platform contract](../docs/architecture/PLATFORM_CONTRACT.md).
 
@@ -11,6 +11,7 @@ holds application state. Names follow [the platform contract](../docs/architectu
 | `ingestion/` | loader, Kaggle adapter, snapshot export, metric and serving publishers |
 | `ingestion/sql/clickhouse/`, `ingestion/sql/app_db/` | warehouse and Postgres DDL |
 | `dbt/` | models, snapshot, tests, unit tests, exposures, semantic models and saved query |
+| `semantic/` | `semantic-mcp`: governed metrics and `search_context` over MCP |
 | `contracts/` | gold table contracts (logical types) and their validator |
 
 ## Run
@@ -29,7 +30,10 @@ python -m data_platform.generation --rows 5000 --seed 42 --shards 8 --workers 4 
 python -m data_platform.ingestion load --source /tmp/landing --batch-id b1
 python -m data_platform.ingestion load --source /tmp/landing/late --batch-id b1-late
 
+python -m data_platform.ingestion load-policies          # credit policies -> bronze.policy_sections
+
 export DBT_PROFILES_DIR=$PWD/data_platform/dbt
+(cd data_platform/dbt && dbt deps)                        # the pinned package of packages.yml, once
 (cd data_platform/dbt && dbt build && dbt source freshness && mf validate-configs)
 (cd data_platform/dbt && mf query --saved-query monthly_application_risk)
 
@@ -93,6 +97,43 @@ is rejected. Tables are replaced one at a time, so do not run dbt while a load i
   the old rows or the new ones, and grants stay.
 - `mf` reads `dbt/target/semantic_manifest.json` only, so leave `DBT_TARGET_PATH` unset for
   manual `mf` commands. `publish-metrics` works on a private copy of the project.
+
+## Search context for agents
+
+MetricFlow is the only source of numbers. The text an agent reads is modelled with
+[`dbt_context_engineering`](https://docs.getdbt.com/blog/dbt-context-engineering) (tag 0.2.0, pinned by commit; installed
+into the images at build time). The package has no ClickHouse support, so `dbt/macros/context_engineering/` implements the
+macros it dispatches. An external model reads this text: no applicant data may enter the `context` database.
+
+| Model in `context` | Holds |
+|---|---|
+| `documents` | policy sections (from `bronze`), one document per offered metric and per described gold model (both from the dbt graph) |
+| `sentences` | `split_sentences`; a sentence ends at `.`, `!` or `?` before white space, so `3.5` stays whole |
+| `chunks` | `chunk` and `attach_metadata`; tested with `grounded` (verbatim in the source) and `no_oversized_chunks` |
+| `chunk_embeddings` | `embed`, incremental: only new or changed chunks, all of them after a model change; deleted ones are removed |
+| `knowledge_base` | `knowledge_base()`; what `search_context` searches with `vector_search` |
+
+The package's `generate`, `classify`, `extract` and `ai_agg` are not implemented here and raise its own error.
+`audit` and `monitoring` models are disabled. A test that fails on `no_oversized_chunks` means one sentence pushed a
+chunk past `chunk_target_tokens` (256): split the sentence or raise the variable.
+
+**Embedding model.** `EMBEDDING_MODEL` must be the same for `dbt build` and `semantic-mcp`.
+
+- `local-hashing-v2` (default): 2048 numbers from hashed words, word pairs and 4 to 5 character pieces of words,
+  computed in SQL. Free, offline and deterministic. Other word forms and spellings still match ("affordable",
+  "utilization"), but it is lexical and knows no synonyms: "rejection letter" does not find the notice of decline,
+  nor "bots" the rule for automated assistants. It is not the `local-hashing-v1` of the kagent RAG.
+- Any other name calls ClickHouse `aiEmbed` and is billed by the provider. Also set `AI_FUNCTIONS_ENABLED=true` for dbt
+  and `semantic-mcp`, and set `SEARCH_CONTEXT_MIN_SCORE` for the model's scale (default 0.5; 0.16 for the local one).
+  `EMBEDDING_CREDENTIALS` (default `embedding_api`) names a ClickHouse named collection with `provider`, `endpoint` and
+  `api_key`, to be defined in the server configuration or with `CREATE NAMED COLLECTION`. The account that builds and the
+  one that searches need `AI FUNCTIONS` and `NAMED COLLECTION` on it; for `credit_reader` add both to
+  `clickhouse/reader.xml` (this also lets that account, Metabase included, call AI functions with it):
+
+  ```xml
+  <query>GRANT AI FUNCTIONS ON *.*</query>
+  <query>GRANT NAMED COLLECTION ON embedding_api</query>
+  ```
 
 ## Tests
 

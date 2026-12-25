@@ -24,6 +24,7 @@ spec:
         app.kubernetes.io/name: credit-mcp
         app.kubernetes.io/part-of: credit-agents
     spec:
+      enableServiceLinks: false
       serviceAccountName: credit-mcp
       automountServiceAccountToken: false
       securityContext:

@@ -19,3 +19,7 @@ sources:
   - name: pos_cash_balance
   - name: installments_payments
   - name: credit_card_balance
+  - name: policy_sections
+    description: Credit policy sections, loaded from the repository by `load-policies`.
+    config:
+      freshness: null

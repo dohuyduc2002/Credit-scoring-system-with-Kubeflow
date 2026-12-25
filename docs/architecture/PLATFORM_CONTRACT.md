@@ -30,7 +30,7 @@ Two engines with separate jobs:
 
 | Engine | Service (namespace `data-platform`) | Env | Holds |
 |---|---|---|---|
-| ClickHouse 26.12, the warehouse and dbt compute | `clickhouse` (HTTP 8123, native 9000) | `CLICKHOUSE_HOST/PORT/USER/PASSWORD` (HTTP port) | databases `bronze`, `silver`, `gold`, `snapshots` (dbt, batch) and `stream` (Kafka sinks, never dbt) |
+| ClickHouse 26.12, the warehouse and dbt compute | `clickhouse` (HTTP 8123, native 9000) | `CLICKHOUSE_HOST/PORT/USER/PASSWORD` (HTTP port) | databases `bronze`, `silver`, `gold`, `context`, `snapshots` (dbt, batch) and `stream` (Kafka sinks, never dbt) |
 | PostgreSQL 18 + pgvector, application state | `app-postgres` (5432), database `credit` | `APP_DB_HOST/PORT/USER/PASSWORD/NAME` | schemas `serving`, `ops`, `rag`, `feast` (registry) |
 | PostgreSQL 18, simulated loan system | same server, database `homecredit`, schema `record`, `wal_level=logical` | `SOURCE_DB_*` | CDC source tables |
 | Redis | `feast-redis` (6379) | `FEAST_REDIS_URL` | Feast online store |
@@ -76,6 +76,15 @@ this is synthetic and must be documented as such.
 Machine-readable form: `data_platform/contracts/gold_feat_applicant_credit.yml`
 (`columns: [{name, type, nullable, role: key|timestamp|target|numeric|categorical}]`). ML code reads this file.
 Point-in-time rule: history rows dated after the application (`days_* > 0`) never reach a feature.
+
+`bronze.policy_sections (document_id, title, section, text, citation_url)`: the credit policies of
+`ai_platform/agents/rag/corpus`, one row per section, replaced as a whole by `load-policies`.
+
+`context` tables (dbt, with [`dbt_context_engineering`](https://docs.getdbt.com/blog/dbt-context-engineering)): `documents`,
+`sentences`, `chunks`, `chunk_embeddings`, `knowledge_base`. Sources are the policy sections, the metrics semantic-mcp
+offers and the gold model descriptions; the last two come from the dbt graph. **No applicant data may enter `context`:**
+an external model reads it. Embedding model: env `EMBEDDING_MODEL`, default `local-hashing-v2` (2048 dimensions: words and character n-grams, lexical);
+details in [the data platform guide](../../data_platform/README.md#search-context-for-agents).
 
 `ops` tables (Postgres): `ingestion_batches`, `prediction_log (request_id uuid, sk_id_curr bigint null, model_name, model_version, probability double precision,
 decision text, features jsonb, created_at timestamptz)`, `drift_reports (report_id uuid, window_start, window_end,
@@ -190,8 +199,8 @@ dashboard. Only the LangChain stack: `langchain`, `langgraph`, `langchain-openai
 `langgraph-checkpoint-postgres`. kagent is not involved.
 
 ```text
-question -> scope (-> [clarify] -> scope) -> hypothesize -> plan -> [plan] -> analyse (parallel steps) -> validate -> insight -> [insight]
-         -> propose dashboard -> [publish] -> publish            [x] = a person decides; the run waits in Postgres
+question -> scope (-> [clarify] -> scope) -> context -> hypothesize -> plan -> [plan] -> analyse (parallel steps) -> validate
+         -> insight -> [insight] -> propose dashboard -> [publish] -> publish            [x] = a person decides; the run waits in Postgres
 ```
 
 - **Roles.** `scope`, `hypothesis`, `planner`, `analyst`, `insight` and `viz` are model calls with their own prompt and a typed
@@ -199,8 +208,15 @@ question -> scope (-> [clarify] -> scope) -> hypothesize -> plan -> [plan] -> an
 - **Skills.** `ai_platform/analytics/skills/<name>/SKILL.md`. The prompt lists names and descriptions; the text of a strategy
   is loaded only when it is chosen. Strategies: `trend-driver`, `segment-profile`, `root-cause`, `concentration`. A strategy
   whose required data is missing is `blocked`, never approximated.
-- **Numbers.** Only from `query_metric`. A plan with an unknown metric, dimension or filter is refused by code. Every number in
-  an insight cites a result cell, and code compares the two.
+- **Context.** `context` is code, not a model call. It asks `search_context` once, with the question and any clarification
+  answers, for `context_passages` (5, in `policy.yaml`) passages of policy text, metric definitions and table caveats, and
+  numbers them `C01`, `C02`, ... The planner, analyst and insight roles read them. A failed search does not stop the run: it
+  continues without passages and the insight lists that as a limitation.
+- **Numbers.** Portfolio figures come only from `query_metric`. A plan with an unknown metric, dimension or filter is refused by
+  code. Every number in an insight cites a result cell or a passage that contains it, and code compares the two.
+- **Passage citations** (`[C01]`) may explain or define. Code checks that the passage was retrieved, that a number cited only
+  to it is in its text and that quoted words are verbatim there. A passage never shows what the portfolio did: verdicts and
+  portfolio figures and movements still need metric cells, and so does any finding on a hypothesis.
 - **Validation** uses another query than the analysis (for example the total without grouping). A critical finding sends the
   step back, at most twice; other findings must appear as limitations. A hypothesis is `support`, `refute` or
   `inconclusive`; groups under `min_group_size` cannot support one, and nothing is called a cause.
@@ -208,7 +224,9 @@ question -> scope (-> [clarify] -> scope) -> hypothesize -> plan -> [plan] -> an
   names the digest of what was shown; if it changed since, it is refused. The model has no tool that writes. If publishing
   fails, the run goes back to the `publish` gate with `last_error`; nothing is published without a new approval.
 - **API** `analytics-api` (port 8080): `POST /v1/analyses` `{request_id, question}` → 202; `GET /v1/analyses/{id}`;
-  `POST /v1/analyses/{id}/decisions` `{gate, decision: approve|edit|reject, ref, comment}`. `edit`, and the
+  `POST /v1/analyses/{id}/decisions` `{gate, decision: approve|edit|reject, ref, comment}`. The result has
+  `passages: [{id, title, source_type, citation_url}]`, the retrieved passages that the run's texts cite; the content of the
+  `plan`, `insight` and `publish` gates has the same field when something is cited. `edit`, and the
   answer to `clarify`, need a comment (422 without). A repeated decision changes nothing; a stale `ref`, or a `request_id` used
   for another question, is 409. A run whose worker fails 3 times ends as `stopped`. State: LangGraph checkpoints in schema
   `analytics` of `app-postgres`, database `credit`; index table `ops.analyses`, decisions `ops.analysis_decisions`.
@@ -221,6 +239,10 @@ question -> scope (-> [clarify] -> scope) -> hypothesize -> plan -> [plan] -> an
 | `list_metrics` | none | `metrics: [{name, label, description, type, additive, count_metric, dimensions: [{name, kind: time or categorical, grains}]}]`, `data_from`, `data_to` |
 | `query_metric` | `metrics` (1 to 5), `group_by` (0 to 3, e.g. `metric_time__month`, `application__name_income_type`), `filters: [{dimension, op: in or not_in, values}]`, `start_date`, `end_date`, `limit` (at most 1000) | `columns`, `rows`, `row_count`, `sql`, `ran_at`, `suppressed_groups` |
 | `metric_lineage` | `metric` | `model`, `upstream`, `owner`, `description` |
+| `search_context` | `question` (3 to 500 characters), `source_types` (of `policy`, `metric`, `model`; default all), `limit` (1 to 8, default 5) | `embedding_model`, `passages: [{id, source_type, title, text, citation_url (or null), score}]`, best first |
+
+`search_context` returns text only, never data. Passages scoring under the threshold are dropped; `passages` is empty when
+nothing fits. The question reaches ClickHouse as a query parameter of SQL that dbt compiled when the server started.
 
 `query_metric` takes names and values, never SQL. Too many rows is the error `limit_exceeded`, never a silent cut. Groups with
 fewer than 5 records are suppressed and counted. `code_gender` is not offered. Results hold aggregates only, so they may go to
@@ -232,12 +254,12 @@ Each metric names in `count_metric` how many records stand behind it, which is w
 is not offered. A cumulative metric takes `start_date` only when grouped by time.
 
 **Publishing** uses the Metabase account `analytics-publisher`, which can only write to collection `Analyses`. Metabase and
-`semantic-mcp` read the warehouse as the ClickHouse account `credit_reader`, which may only `SELECT` from `gold` and `stream.bureau_merged`. The dashboard's
+`semantic-mcp` read the warehouse as the ClickHouse account `credit_reader`, which may only `SELECT` from `gold`, `context` and `stream.bureau_merged`. The dashboard's
 name carries the analysis id, so publishing twice updates one dashboard.
 
 ## Airflow DAG ids
 
-`dp1_landing_to_bronze` → `dp2_bronze_to_gold` (Cosmos dbt + MetricFlow + publish-serving + Feast materialize) → `dp3_training_snapshot`;
+`dp1_landing_to_bronze` → `dp2_bronze_to_gold` (load-policies + Cosmos dbt + MetricFlow + publish-serving + Feast materialize) → `dp3_training_snapshot`;
 `openmetadata_ingestion`, `model_monitoring` (drift → conditional KFP retrain), `rag_policy_ingestion`.
 
 ## Namespaces and exposure

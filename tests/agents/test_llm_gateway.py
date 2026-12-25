@@ -16,7 +16,7 @@ SECRET_QUESTION = "what is the default rate of the marmalade segment?"
 MESSAGES = [{"role": "user", "content": SECRET_QUESTION}]
 ROUTES = {"review": "/v1/chat/completions", "analytics": "/analytics/v1/chat/completions"}
 CALLER = {"review": "COORDINATOR", "analytics": "ANALYTICS_AGENT"}
-SEMANTIC_TOOLS = {"list_metrics", "query_metric", "metric_lineage"}
+SEMANTIC_TOOLS = {"list_metrics", "query_metric", "metric_lineage", "search_context"}
 
 
 def ask(gateway, route, caller=None, headers=None, **body):
@@ -153,14 +153,15 @@ def test_semantic_and_credit_tools_do_not_cross(gateway):
     assert tools("insights", "ANALYTICS_AGENT") == set()
     for caller in ("COORDINATOR", "RISK_ANALYST", "REVIEW_SERVICE", "MONITORING_SPECIALIST"):
         assert tools("semantic", caller) == set(), caller
-    with pytest.raises(Exception) as denied:
-        session(
-            gateway.url,
-            lambda c: c.call_tool("query_metric", {}),
-            KEYS["REVIEW_SERVICE"],
-            "/mcp/semantic",
-        )
-    assert "-32602" in repr(denied.value.exceptions)
+    for name in ("query_metric", "search_context"):
+        with pytest.raises(Exception) as denied:
+            session(
+                gateway.url,
+                lambda c, name=name: c.call_tool(name, {}),
+                KEYS["REVIEW_SERVICE"],
+                "/mcp/semantic",
+            )
+        assert "-32602" in repr(denied.value.exceptions)
 
 
 def test_bifrost_itself_refuses_what_agentgateway_never_sends(gateway, model):
