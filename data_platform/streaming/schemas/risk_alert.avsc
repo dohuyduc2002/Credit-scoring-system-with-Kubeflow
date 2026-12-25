@@ -1,0 +1,34 @@
+{
+  "type": "record",
+  "name": "RiskAlert",
+  "namespace": "homecredit.record",
+  "fields": [
+    {
+      "name": "alert_id",
+      "type": "string"
+    },
+    {
+      "name": "sk_id_curr",
+      "type": "long"
+    },
+    {
+      "name": "rule",
+      "type": "string"
+    },
+    {
+      "name": "observed_value",
+      "type": "double"
+    },
+    {
+      "name": "threshold",
+      "type": "double"
+    },
+    {
+      "name": "event_timestamp",
+      "type": {
+        "type": "long",
+        "logicalType": "timestamp-micros"
+      }
+    }
+  ]
+}

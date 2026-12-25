@@ -1,0 +1,85 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: schema-registry
+  namespace: kafka
+spec:
+  selector: {app: schema-registry}
+  ports:
+    - {name: http, port: 8081, targetPort: http}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: schema-registry
+  namespace: kafka
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: schema-registry}
+  template:
+    metadata:
+      labels: {app: schema-registry}
+    spec:
+      automountServiceAccountToken: false
+      # A Service called schema-registry would otherwise inject SCHEMA_REGISTRY_PORT, which the
+      # image reads as configuration and refuses to start.
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: schema-registry
+          image: confluentinc/cp-schema-registry:8.3.2
+          ports:
+            - {name: http, containerPort: 8081}
+          env:
+            - name: SCHEMA_REGISTRY_HOST_NAME
+              value: schema-registry
+            - name: SCHEMA_REGISTRY_LISTENERS
+              value: http://0.0.0.0:8081
+            - name: SCHEMA_REGISTRY_KAFKASTORE_BOOTSTRAP_SERVERS
+              value: PLAINTEXT://credit-kafka-kafka-bootstrap.kafka:9092
+            - name: SCHEMA_REGISTRY_KAFKASTORE_TOPIC_REPLICATION_FACTOR
+              value: "3"
+            - name: SCHEMA_REGISTRY_HEAP_OPTS
+              value: -Xms256m -Xmx512m
+          resources:
+            requests: {cpu: 100m, memory: 768Mi}
+            limits: {cpu: "1", memory: 768Mi}
+          startupProbe:
+            httpGet: {path: /subjects, port: http}
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: {path: /subjects, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /subjects, port: http}
+            periodSeconds: 20
+            failureThreshold: 6
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+---
+# Schemas decide how every consumer reads the data, so only the pipeline may reach the registry.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: schema-registry
+  namespace: kafka
+spec:
+  podSelector:
+    matchLabels: {app: schema-registry}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kafka}}
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: flink}}
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: data-platform}}
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: credit-agents}}
+      ports:
+        - {protocol: TCP, port: 8081}

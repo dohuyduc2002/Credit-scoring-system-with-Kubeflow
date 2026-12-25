@@ -1,0 +1,82 @@
+# The bureau merge job (data_platform/streaming/flink/job.py). Upgrades go through a savepoint;
+# operator uids are fixed in the job. Secret lake-credentials (namespace flink) gives the object
+# store keys.
+apiVersion: flink.apache.org/v1beta1
+kind: FlinkDeployment
+metadata:
+  name: bureau-merge
+  namespace: flink
+spec:
+  image: docker.io/microwave1005/credit-flink-job:0.1.0
+  flinkVersion: v2_4
+  serviceAccount: flink
+  flinkConfiguration:
+    taskmanager.numberOfTaskSlots: "2"
+    state.backend.type: rocksdb
+    execution.checkpointing.interval: 10s
+    execution.checkpointing.mode: EXACTLY_ONCE
+    execution.checkpointing.incremental: "true"
+    execution.checkpointing.timeout: 5min
+    execution.checkpointing.externalized-checkpoint-retention: RETAIN_ON_CANCELLATION
+    execution.checkpointing.dir: s3://credit-lake/flink/checkpoints
+    execution.checkpointing.savepoint-dir: s3://credit-lake/flink/savepoints
+    high-availability.type: kubernetes
+    high-availability.storageDir: s3://credit-lake/flink/ha
+    restart-strategy.type: exponential-delay
+    s3.endpoint: http://seaweedfs-all-in-one.data-platform:8333
+    s3.path.style.access: "true"
+    python.executable: /opt/venv/bin/python
+    python.client.executable: /opt/venv/bin/python
+  podTemplate:
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 9999
+        runAsGroup: 9999
+        fsGroup: 9999
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: flink-main-container
+          env:
+            - name: KAFKA_BOOTSTRAP_SERVERS
+              value: credit-kafka-kafka-bootstrap.kafka:9092
+            - name: SCHEMA_REGISTRY_URL
+              value: http://schema-registry.kafka:8081
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom: {secretKeyRef: {name: lake-credentials, key: AWS_ACCESS_KEY_ID}}
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom: {secretKeyRef: {name: lake-credentials, key: AWS_SECRET_ACCESS_KEY}}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+  jobManager:
+    resource: {cpu: 0.5, memory: 1600m}
+  taskManager:
+    resource: {cpu: 1, memory: 2048m}
+  job:
+    jarURI: local:///opt/flink/opt/flink-python-2.4.0.jar
+    entryClass: org.apache.flink.client.python.PythonDriver
+    args: [-pyclientexec, /opt/venv/bin/python, -py, /opt/job/data_platform/streaming/flink/job.py]
+    parallelism: 2
+    upgradeMode: savepoint
+    state: running
+---
+# The job's REST API can cancel and submit jobs: only the flink namespace (operator, job and
+# task managers) may connect, plus the Airflow catalogue DAG, which reads it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: flink-jobs
+  namespace: flink
+spec:
+  podSelector:
+    matchLabels: {app: bureau-merge}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {}
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: data-platform}}
+          podSelector: {matchLabels: {tier: airflow}}
+      ports:
+        - {protocol: TCP, port: 8081}

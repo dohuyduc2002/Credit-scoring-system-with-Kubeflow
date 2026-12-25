@@ -1,0 +1,61 @@
+"""The Avro contracts and the wire format, against the registry stand-in."""
+
+from __future__ import annotations
+
+import threading
+from datetime import UTC, datetime
+
+import pytest
+
+from data_platform.streaming.codec import SCHEMA_DIR, DecodeError, Registry
+from tests.streaming.registry import serve
+
+ALERT = {"alert_id": "a", "sk_id_curr": 1, "rule": "new_overdue", "observed_value": 2.0,
+         "threshold": 0.0, "event_timestamp": 1_000_000}  # fmt: skip
+
+
+@pytest.fixture
+def url(monkeypatch):
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    server = serve(0)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_address[1]}"
+    server.shutdown()
+
+
+def test_records_round_trip_in_the_confluent_wire_format(url):
+    payload = Registry(url).encode("credit.risk-alerts", "risk_alert", ALERT)
+    assert payload[:1] == b"\x00"
+    decoded = Registry(url).decode(payload)
+    assert decoded == ALERT | {"event_timestamp": datetime(1970, 1, 1, 0, 0, 1, tzinfo=UTC)}
+
+
+def test_every_contract_schema_is_accepted_by_the_parser(url):
+    registry = Registry(url)
+    names = sorted(path.stem for path in SCHEMA_DIR.glob("*.avsc"))
+    assert names == ["bureau_features", "bureau_merged", "dead_letter", "risk_alert"]
+    for name in names:
+        registry._schema(registry.register(name, (SCHEMA_DIR / f"{name}.avsc").read_text()))
+
+
+@pytest.mark.parametrize(
+    ("damage", "reason"),
+    [
+        (lambda good: None, "empty"),
+        (lambda good: b"not avro at all", "magic byte"),
+        (lambda good: b"\x00\x00\x00\x00\x63" + good[5:], "unknown schema id"),
+        (lambda good: good[:8], "invalid Avro body"),
+        (lambda good: good + b"tail", "left over"),
+    ],
+)
+def test_bad_payloads_are_decode_errors(url, damage, reason):
+    registry = Registry(url)
+    good = registry.encode("credit.risk-alerts", "risk_alert", ALERT)
+    with pytest.raises(DecodeError, match=reason):
+        registry.decode(damage(good))
+
+
+def test_an_unreachable_registry_is_not_blamed_on_the_record(monkeypatch):
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    with pytest.raises(OSError):
+        Registry("http://127.0.0.1:9").decode(b"\x00\x00\x00\x00\x01xx")

@@ -1,0 +1,31 @@
+{
+  "type": "record",
+  "name": "DeadLetter",
+  "namespace": "homecredit.record",
+  "fields": [
+    {
+      "name": "source_topic",
+      "type": "string"
+    },
+    {
+      "name": "source_partition",
+      "type": "int"
+    },
+    {
+      "name": "source_offset",
+      "type": "long"
+    },
+    {
+      "name": "reason",
+      "type": "string"
+    },
+    {
+      "name": "payload",
+      "type": [
+        "null",
+        "bytes"
+      ],
+      "default": null
+    }
+  ]
+}

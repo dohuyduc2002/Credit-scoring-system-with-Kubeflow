@@ -1,0 +1,50 @@
+{
+  "type": "record",
+  "name": "BureauFeatures",
+  "namespace": "homecredit.record",
+  "fields": [
+    {
+      "name": "sk_id_curr",
+      "type": "long"
+    },
+    {
+      "name": "event_timestamp",
+      "type": {
+        "type": "long",
+        "logicalType": "timestamp-micros"
+      }
+    },
+    {
+      "name": "source_lsn",
+      "type": "long"
+    },
+    {
+      "name": "bureau_loan_count",
+      "type": "double"
+    },
+    {
+      "name": "bureau_active_count",
+      "type": "double"
+    },
+    {
+      "name": "bureau_credit_sum",
+      "type": "double"
+    },
+    {
+      "name": "bureau_debt_sum",
+      "type": "double"
+    },
+    {
+      "name": "bureau_overdue_sum",
+      "type": "double"
+    },
+    {
+      "name": "bureau_days_credit_max",
+      "type": [
+        "null",
+        "double"
+      ],
+      "default": null
+    }
+  ]
+}

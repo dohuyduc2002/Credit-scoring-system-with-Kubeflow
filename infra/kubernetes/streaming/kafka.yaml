@@ -1,0 +1,69 @@
+# KRaft cluster: three controllers and three brokers. Bootstrap: credit-kafka-kafka-bootstrap.kafka:9092.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaNodePool
+metadata:
+  name: controller
+  namespace: kafka
+  labels: {strimzi.io/cluster: credit-kafka}
+spec:
+  replicas: 3
+  roles: [controller]
+  storage:
+    type: jbod
+    volumes:
+      - {id: 0, type: persistent-claim, size: 10Gi, kraftMetadata: shared, deleteClaim: false}
+  resources:
+    requests: {cpu: 200m, memory: 1Gi}
+    limits: {cpu: "1", memory: 1Gi}
+  jvmOptions: {-Xms: 512m, -Xmx: 512m}
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaNodePool
+metadata:
+  name: broker
+  namespace: kafka
+  labels: {strimzi.io/cluster: credit-kafka}
+spec:
+  replicas: 3
+  roles: [broker]
+  storage:
+    type: jbod
+    volumes:
+      - {id: 0, type: persistent-claim, size: 50Gi, kraftMetadata: shared, deleteClaim: false}
+  resources:
+    requests: {cpu: 500m, memory: 3Gi}
+    limits: {cpu: "2", memory: 3Gi}
+  jvmOptions: {-Xms: 1536m, -Xmx: 1536m}
+---
+apiVersion: kafka.strimzi.io/v1
+kind: Kafka
+metadata:
+  name: credit-kafka
+  namespace: kafka
+spec:
+  kafka:
+    version: 4.3.1
+    metadataVersion: 4.3-IV0
+    listeners:
+      # Plain text inside the cluster; the generated NetworkPolicy admits only these namespaces.
+      - name: plain
+        port: 9092
+        type: internal
+        tls: false
+        networkPolicyPeers:
+          - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kafka}}
+          - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: flink}}
+          - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: data-platform}}
+          - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: credit-agents}}
+    config:
+      auto.create.topics.enable: false
+      default.replication.factor: 3
+      min.insync.replicas: 2
+      offsets.topic.replication.factor: 3
+      transaction.state.log.replication.factor: 3
+      transaction.state.log.min.isr: 2
+  entityOperator:
+    topicOperator:
+      resources:
+        requests: {cpu: 100m, memory: 384Mi}
+        limits: {cpu: 500m, memory: 384Mi}

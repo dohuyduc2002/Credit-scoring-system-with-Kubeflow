@@ -1,0 +1,25 @@
+[project]
+name = "credit-streaming"
+version = "1.0.0"
+description = "CDC source setup and replayer, and the streaming feature writer"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "clickhouse-connect>=0.9",
+    "confluent-kafka>=2.11",
+    "fastavro>=1.11",
+    "numpy>=2.1",
+    "pandas==2.3.3",
+    "psycopg[binary]>=3.2",
+    "pyarrow>=18",
+]
+
+[dependency-groups]
+# moto serves S3 and pyyaml reads the manifests in the tests.
+dev = ["pytest>=8", "ruff>=0.9", "pyyaml>=6", "moto[server]>=5", "jsonschema>=4"]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"

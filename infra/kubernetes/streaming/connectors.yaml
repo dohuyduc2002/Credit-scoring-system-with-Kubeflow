@@ -1,0 +1,59 @@
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaConnector
+metadata:
+  name: loan-system-source
+  namespace: kafka
+  labels: {strimzi.io/cluster: credit-connect}
+spec:
+  class: io.debezium.connector.postgresql.PostgresConnector
+  tasksMax: 1
+  autoRestart: {enabled: true}
+  config:
+    topic.prefix: homecredit
+    database.hostname: ${env:SOURCE_DB_HOST}
+    database.port: ${env:SOURCE_DB_PORT}
+    database.dbname: ${env:SOURCE_DB_NAME}
+    database.user: ${env:SOURCE_DB_USER}
+    database.password: ${env:SOURCE_DB_PASSWORD}
+    plugin.name: pgoutput
+    slot.name: credit_cdc
+    # Created by `python -m data_platform.streaming.source init`; this role cannot create it.
+    publication.name: credit_cdc
+    publication.autocreate.mode: disabled
+    table.include.list: record.application,record.bureau,record.bureau_balance
+    snapshot.mode: initial
+    # A delete is one event with op "d" and the old row; no extra null-value tombstone.
+    tombstones.on.delete: false
+    heartbeat.interval.ms: 10000
+    heartbeat.action.query: >-
+      INSERT INTO record.debezium_heartbeat VALUES (1, now())
+      ON CONFLICT (id) DO UPDATE SET at = excluded.at
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaConnector
+metadata:
+  name: bureau-merged-clickhouse
+  namespace: kafka
+  labels: {strimzi.io/cluster: credit-connect}
+spec:
+  class: com.clickhouse.kafka.connect.ClickHouseSinkConnector
+  tasksMax: 1
+  autoRestart: {enabled: true}
+  config:
+    topics: credit.bureau-merged
+    topic2TableMap: credit.bureau-merged=bureau_merged
+    hostname: clickhouse.data-platform
+    port: 8123
+    ssl: false
+    database: stream
+    username: ${env:CLICKHOUSE_USER}
+    password: ${env:CLICKHOUSE_PASSWORD}
+    # At least once; ReplacingMergeTree keeps the highest source_lsn per key.
+    exactlyOnce: false
+    consumer.override.isolation.level: read_committed
+    key.converter: org.apache.kafka.connect.storage.StringConverter
+    value.converter: io.confluent.connect.avro.AvroConverter
+    value.converter.schema.registry.url: http://schema-registry.kafka:8081
+    errors.tolerance: all
+    errors.deadletterqueue.topic.name: credit.dlq
+    errors.deadletterqueue.context.headers.enable: true

@@ -1,0 +1,16 @@
+# Kafka (Strimzi), Connect with Debezium and the ClickHouse sink, the schema registry, Kafka UI,
+# the Flink job and the feature writer. The Strimzi and Flink operators are installed first
+# (../../install.sh strimzi flink). Objects carry their own namespaces.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - kafka.yaml
+  - topics.yaml
+  - schema-registry.yaml
+  - connect.yaml
+  - connectors.yaml
+  - kafka-ui.yaml
+  - flink.yaml
+  - feature-writer.yaml
+  - source-init.yaml

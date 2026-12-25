@@ -1,0 +1,164 @@
+{
+  "type": "record",
+  "name": "MergedBureau",
+  "namespace": "homecredit.record",
+  "doc": "One bureau_balance month joined with its bureau credit; updated is ISO-8601 UTC.",
+  "fields": [
+    {
+      "name": "sk_id_bureau",
+      "type": "long"
+    },
+    {
+      "name": "sk_id_curr",
+      "type": [
+        "null",
+        "long"
+      ],
+      "default": null
+    },
+    {
+      "name": "credit_active",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "credit_currency",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "days_credit",
+      "type": [
+        "null",
+        "long"
+      ],
+      "default": null
+    },
+    {
+      "name": "credit_day_overdue",
+      "type": [
+        "null",
+        "long"
+      ],
+      "default": null
+    },
+    {
+      "name": "days_credit_enddate",
+      "type": [
+        "null",
+        "double"
+      ],
+      "default": null
+    },
+    {
+      "name": "days_enddate_fact",
+      "type": [
+        "null",
+        "double"
+      ],
+      "default": null
+    },
+    {
+      "name": "amt_credit_max_overdue",
+      "type": [
+        "null",
+        "double"
+      ],
+      "default": null
+    },
+    {
+      "name": "cnt_credit_prolong",
+      "type": [
+        "null",
+        "long"
+      ],
+      "default": null
+    },
+    {
+      "name": "amt_credit_sum",
+      "type": [
+        "null",
+        "double"
+      ],
+      "default": null
+    },
+    {
+      "name": "amt_credit_sum_debt",
+      "type": [
+        "null",
+        "double"
+      ],
+      "default": null
+    },
+    {
+      "name": "amt_credit_sum_limit",
+      "type": [
+        "null",
+        "double"
+      ],
+      "default": null
+    },
+    {
+      "name": "amt_credit_sum_overdue",
+      "type": [
+        "null",
+        "double"
+      ],
+      "default": null
+    },
+    {
+      "name": "credit_type",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "days_credit_update",
+      "type": [
+        "null",
+        "long"
+      ],
+      "default": null
+    },
+    {
+      "name": "amt_annuity",
+      "type": [
+        "null",
+        "double"
+      ],
+      "default": null
+    },
+    {
+      "name": "months_balance",
+      "type": "long"
+    },
+    {
+      "name": "status",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "updated",
+      "type": "string"
+    },
+    {
+      "name": "source_lsn",
+      "type": "long"
+    },
+    {
+      "name": "is_deleted",
+      "type": "int"
+    }
+  ]
+}
