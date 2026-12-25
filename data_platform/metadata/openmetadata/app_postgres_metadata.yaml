@@ -1,0 +1,27 @@
+# Application state: served copies of gold, predictions, drift reports and policy chunks.
+source:
+  type: postgres
+  serviceName: credit_app_db
+  serviceConnection:
+    config:
+      type: Postgres
+      username: ${APP_DB_USER}
+      authType:
+        password: ${APP_DB_PASSWORD}
+      hostPort: ${APP_DB_HOST}:${APP_DB_PORT}
+      database: ${APP_DB_NAME}
+  sourceConfig:
+    config:
+      type: DatabaseMetadata
+      markDeletedTables: true
+      schemaFilterPattern:
+        includes: ["^serving$", "^ops$", "^rag$"]
+sink:
+  type: metadata-rest
+  config: {}
+workflowConfig:
+  openMetadataServerConfig:
+    hostPort: ${OPENMETADATA_HOST_PORT}
+    authProvider: openmetadata
+    securityConfig:
+      jwtToken: ${OPENMETADATA_JWT_TOKEN}

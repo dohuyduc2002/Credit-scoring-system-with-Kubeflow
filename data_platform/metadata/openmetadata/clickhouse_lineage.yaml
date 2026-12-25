@@ -1,0 +1,25 @@
+# Query lineage from system.query_log.
+source:
+  type: clickhouse-lineage
+  serviceName: credit_warehouse
+  serviceConnection:
+    config:
+      type: Clickhouse
+      scheme: clickhouse+http
+      username: ${CLICKHOUSE_USER}
+      password: ${CLICKHOUSE_PASSWORD}
+      hostPort: ${CLICKHOUSE_HOST}:${CLICKHOUSE_PORT}
+  sourceConfig:
+    config:
+      type: DatabaseLineage
+      queryLogDuration: 2
+      resultLimit: 1000
+sink:
+  type: metadata-rest
+  config: {}
+workflowConfig:
+  openMetadataServerConfig:
+    hostPort: ${OPENMETADATA_HOST_PORT}
+    authProvider: openmetadata
+    securityConfig:
+      jwtToken: ${OPENMETADATA_JWT_TOKEN}

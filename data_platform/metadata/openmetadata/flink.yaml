@@ -1,0 +1,20 @@
+# Flink jobs and their task status. The connector derives no lineage; governance.py adds it.
+source:
+  type: flink
+  serviceName: credit_flink
+  serviceConnection:
+    config:
+      type: Flink
+      hostPort: ${FLINK_REST_URL}
+  sourceConfig:
+    config:
+      type: PipelineMetadata
+sink:
+  type: metadata-rest
+  config: {}
+workflowConfig:
+  openMetadataServerConfig:
+    hostPort: ${OPENMETADATA_HOST_PORT}
+    authProvider: openmetadata
+    securityConfig:
+      jwtToken: ${OPENMETADATA_JWT_TOKEN}

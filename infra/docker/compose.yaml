@@ -1,0 +1,617 @@
+# Local stack. Run from the repository root:
+#   cp infra/docker/.env.example infra/docker/.env   # then fill in the empty values
+#   docker compose -f infra/docker/compose.yaml up -d --build
+# Add `--profile openmetadata` for the catalogue (needs about 4 GB of extra memory) and
+# `--profile streaming` for CDC, Kafka, Flink and the feature writer (about 5 GB).
+name: credit-platform
+
+x-warehouse: &warehouse
+  CLICKHOUSE_HOST: clickhouse
+  CLICKHOUSE_PORT: "8123"
+  CLICKHOUSE_USER: ${CLICKHOUSE_USER:?set in .env}
+  CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?set in .env}
+
+x-app-db: &app-db
+  APP_DB_HOST: app-postgres
+  APP_DB_PORT: "5432"
+  APP_DB_USER: ${APP_DB_USER:?set in .env}
+  APP_DB_PASSWORD: ${APP_DB_PASSWORD:?set in .env}
+  APP_DB_NAME: credit
+
+x-feast: &feast
+  FEAST_REDIS_URL: redis://:${REDIS_PASSWORD:?set in .env}@feast-redis:6379/0
+
+x-lake: &lake
+  S3_ENDPOINT_URL: http://seaweedfs:8333
+  AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:?set in .env}
+  AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:?set in .env}
+  AWS_REGION: us-east-1
+  LAKE_BUCKET: credit-lake
+
+x-kafka-clients: &kafka-clients
+  KAFKA_BOOTSTRAP_SERVERS: credit-kafka-kafka-bootstrap.kafka:9092
+  SCHEMA_REGISTRY_URL: http://schema-registry.kafka:8081
+
+x-source-db: &source-db
+  SOURCE_DB_HOST: app-postgres
+  SOURCE_DB_PORT: "5432"
+  SOURCE_DB_NAME: homecredit
+
+x-features: &features
+  image: docker.io/microwave1005/credit-features:0.1.0
+  build:
+    context: ../..
+    dockerfile: ai_platform/features/Dockerfile
+
+x-feature-server: &feature-server
+  <<: *features
+  restart: unless-stopped
+  healthcheck:
+    test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:6566/health')"]
+    interval: 15s
+    retries: 30
+
+x-streaming: &streaming
+  image: docker.io/microwave1005/credit-streaming:0.1.0
+  build:
+    context: ../..
+    dockerfile: infra/docker/streaming.Dockerfile
+  profiles: [streaming]
+
+x-flink: &flink
+  image: docker.io/microwave1005/credit-flink-job:0.1.0
+  build:
+    context: ../..
+    dockerfile: infra/docker/flink.Dockerfile
+  profiles: [streaming]
+  environment:
+    <<: [*kafka-clients, *lake]
+    FLINK_PROPERTIES: |
+      jobmanager.rpc.address: flink-jobmanager
+      taskmanager.numberOfTaskSlots: 2
+      parallelism.default: 2
+      state.backend.type: rocksdb
+      execution.checkpointing.interval: 10s
+      execution.checkpointing.mode: EXACTLY_ONCE
+      execution.checkpointing.incremental: true
+      execution.checkpointing.dir: s3://credit-lake/flink/checkpoints
+      s3.endpoint: http://seaweedfs:8333
+      s3.path.style.access: true
+      python.executable: /opt/venv/bin/python
+      python.client.executable: /opt/venv/bin/python
+
+x-airflow: &airflow
+  image: docker.io/microwave1005/credit-airflow:0.1.0
+  build:
+    context: ../..
+    dockerfile: infra/docker/airflow.Dockerfile
+  environment:
+    <<: [*warehouse, *app-db, *feast, *lake]
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${APP_DB_USER}:${APP_DB_PASSWORD}@app-postgres:5432/airflow
+    AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY:?set in .env}
+    AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow-apiserver:8080/execution/
+    AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS: admin:admin
+    AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_PASSWORDS_FILE: /opt/airflow/auth/passwords.json
+    AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET:?set in .env}
+    EMBEDDINGS_BACKEND: hashing
+    MLFLOW_TRACKING_URI: http://mlflow:5000
+    KFP_ENDPOINT: ${KFP_ENDPOINT:-http://ml-pipeline.kubeflow:8888}
+    KFP_NAMESPACE: ${KFP_NAMESPACE:-kubeflow-user-example-com}
+    AIRFLOW_API_URL: http://airflow-apiserver:8080
+    AIRFLOW_API_USERNAME: admin
+    AIRFLOW_API_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD:?set in .env}
+    METABASE_URL: http://metabase:3000
+    METABASE_ADMIN_EMAIL: ${METABASE_ADMIN_EMAIL:?set in .env}
+    METABASE_ADMIN_PASSWORD: ${METABASE_ADMIN_PASSWORD:?set in .env}
+    OPENMETADATA_HOST_PORT: http://openmetadata-server:8585/api
+    OPENMETADATA_JWT_TOKEN: ${OPENMETADATA_JWT_TOKEN:-}
+    # Set in .env with the streaming profile; empty skips the streaming catalogue tasks.
+    KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:-}
+    SCHEMA_REGISTRY_URL: ${SCHEMA_REGISTRY_URL:-}
+    KAFKA_CONNECT_URL: ${KAFKA_CONNECT_URL:-}
+    FLINK_REST_URL: ${FLINK_REST_URL:-}
+  volumes:
+    - airflow-auth:/opt/airflow/auth
+    - airflow-logs:/opt/airflow/logs
+  depends_on:
+    airflow-init:
+      condition: service_completed_successfully
+    clickhouse:
+      condition: service_healthy
+    feast-redis:
+      condition: service_healthy
+
+x-restart: &restart
+  restart: unless-stopped
+
+services:
+  clickhouse:
+    <<: *restart
+    image: clickhouse/clickhouse-server:26.12.6.9
+    environment:
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:?set in .env}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?set in .env}
+    ulimits:
+      nofile: {soft: 262144, hard: 262144}
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse
+      # The stream tables exist without the streaming profile too, so dashboards can query them.
+      - ../../data_platform/streaming/sql/stream.sql:/docker-entrypoint-initdb.d/stream.sql:ro
+    networks:
+      default:
+        aliases: [clickhouse.data-platform]
+    ports: ["127.0.0.1:8123:8123"]
+    healthcheck:
+      test: ["CMD-SHELL", 'clickhouse-client --user "$$CLICKHOUSE_USER" --password "$$CLICKHOUSE_PASSWORD" -q "SELECT 1"']
+      interval: 5s
+      retries: 30
+
+  app-postgres:
+    <<: *restart
+    image: pgvector/pgvector:1.0.0-pg18
+    command: ["postgres", "-c", "max_connections=300", "-c", "wal_level=logical"]
+    environment:
+      POSTGRES_USER: ${APP_DB_USER:?set in .env}
+      POSTGRES_PASSWORD: ${APP_DB_PASSWORD:?set in .env}
+      POSTGRES_DB: credit
+      POSTGRES_INITDB_ARGS: --encoding=UTF8
+      DEBEZIUM_DB_PASSWORD: ${DEBEZIUM_DB_PASSWORD:?set in .env}
+    volumes:
+      - app-db-data:/var/lib/postgresql
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    ports: ["127.0.0.1:5432:5432"]
+    healthcheck:
+      # TCP, so the temporary socket-only server used during initialisation does not count.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d credit"]
+      interval: 5s
+      retries: 30
+
+  feast-redis:
+    <<: *restart
+    image: redis:8.8
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?set in .env}
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?set in .env}", "--appendonly", "yes"]
+    volumes:
+      - feast-redis-data:/data
+    ports: ["127.0.0.1:6379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 30
+
+  # Online reads: point the Credit API at it with FEAST_SERVER_URL=http://localhost:6566.
+  feast-server:
+    <<: *feature-server
+    environment:
+      <<: [*app-db, *feast]
+    command: ["serve", "--role", "read"]
+    ports: ["127.0.0.1:6566:6566"]
+    depends_on:
+      app-postgres:
+        condition: service_healthy
+      feast-redis:
+        condition: service_healthy
+
+  seaweedfs:
+    <<: *restart
+    image: chrislusf/seaweedfs:4.59
+    command: ["server", "-dir=/data", "-s3", "-ip=seaweedfs", "-ip.bind=0.0.0.0"]
+    environment:
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:?set in .env}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:?set in .env}
+    volumes:
+      - seaweedfs-data:/data
+    ports: ["127.0.0.1:8333:8333"]
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 8333 && wget -q -O /dev/null http://127.0.0.1:9333/cluster/status"]
+      interval: 5s
+      retries: 30
+
+  create-buckets:
+    image: chrislusf/seaweedfs:4.59
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        for bucket in credit-lake mlflow; do
+          echo "s3.bucket.create -name $$bucket" | weed shell -master=seaweedfs:9333
+        done
+    depends_on:
+      seaweedfs:
+        condition: service_healthy
+
+  # Uploads synthetic landing batches named after today, which the scheduled dp1 run picks up.
+  seed:
+    image: docker.io/microwave1005/credit-data-platform:0.1.0
+    build:
+      context: ../..
+      dockerfile: infra/docker/data-platform.Dockerfile
+    environment: *lake
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - python seed.py --batch-id "$$(date -u +%F)" --rows ${SEED_ROWS:-10000}
+    depends_on:
+      create-buckets:
+        condition: service_completed_successfully
+
+  airflow-init:
+    <<: *airflow
+    restart: "no"
+    user: "0:0"
+    entrypoint: ["/bin/bash", "-ec"]
+    command:
+      - |
+        printf '{"admin": "%s"}' "$$AIRFLOW_API_PASSWORD" > /opt/airflow/auth/passwords.json
+        chown -R 50000:0 /opt/airflow/auth /opt/airflow/logs
+        exec /entrypoint airflow db migrate
+    depends_on:
+      app-postgres:
+        condition: service_healthy
+
+  airflow-apiserver:
+    <<: [*airflow, *restart]
+    command: api-server
+    ports: ["127.0.0.1:8080:8080"]
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8080/api/v2/monitor/health"]
+      interval: 15s
+      retries: 20
+
+  airflow-scheduler:
+    <<: [*airflow, *restart]
+    command: scheduler
+    healthcheck:
+      test: ["CMD-SHELL", 'airflow jobs check --job-type SchedulerJob --hostname "$${HOSTNAME}"']
+      interval: 30s
+      timeout: 20s
+      retries: 10
+
+  airflow-dag-processor:
+    <<: [*airflow, *restart]
+    command: dag-processor
+    healthcheck:
+      test: ["CMD-SHELL", 'airflow jobs check --job-type DagProcessorJob --hostname "$${HOSTNAME}"']
+      interval: 30s
+      timeout: 20s
+      retries: 10
+
+  mlflow:
+    <<: *restart
+    image: credit-mlflow:local
+    build:
+      context: .
+      dockerfile: mlflow.Dockerfile
+    environment:
+      MLFLOW_S3_ENDPOINT_URL: http://seaweedfs:8333
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:?set in .env}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:?set in .env}
+      MLFLOW_SERVER_ALLOWED_HOSTS: mlflow,mlflow:5000,localhost:5000,127.0.0.1:5000
+    command:
+      - mlflow
+      - server
+      - --host=0.0.0.0
+      - --port=5000
+      - --backend-store-uri=postgresql://${APP_DB_USER}:${APP_DB_PASSWORD}@app-postgres:5432/mlflow
+      - --artifacts-destination=s3://mlflow
+    ports: ["127.0.0.1:5000:5000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5000/health')"]
+      interval: 15s
+      retries: 20
+    depends_on:
+      app-postgres:
+        condition: service_healthy
+      create-buckets:
+        condition: service_completed_successfully
+
+  metabase:
+    <<: *restart
+    image: metabase/metabase:v0.66.3.3
+    environment:
+      MB_DB_TYPE: postgres
+      MB_DB_HOST: app-postgres
+      MB_DB_PORT: "5432"
+      MB_DB_DBNAME: metabase
+      MB_DB_USER: ${APP_DB_USER:?set in .env}
+      MB_DB_PASS: ${APP_DB_PASSWORD:?set in .env}
+      MB_ENCRYPTION_SECRET_KEY: ${METABASE_ENCRYPTION_KEY:?set in .env}
+    ports: ["127.0.0.1:3000:3000"]
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:3000/api/health"]
+      interval: 15s
+      retries: 40
+    depends_on:
+      app-postgres:
+        condition: service_healthy
+
+  metabase-provision:
+    image: docker.io/microwave1005/credit-data-platform:0.1.0
+    environment:
+      <<: *warehouse
+      METABASE_URL: http://metabase:3000
+      METABASE_ADMIN_EMAIL: ${METABASE_ADMIN_EMAIL:?set in .env}
+      METABASE_ADMIN_PASSWORD: ${METABASE_ADMIN_PASSWORD:?set in .env}
+    command: ["python", "-m", "data_platform.bi.metabase.provision"]
+    depends_on:
+      metabase:
+        condition: service_healthy
+      seed:
+        condition: service_completed_successfully
+      clickhouse:
+        condition: service_healthy
+
+  openmetadata-search:
+    <<: *restart
+    profiles: [openmetadata]
+    image: elasticsearch:9.3.0
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: -Xms1g -Xmx1g
+    volumes:
+      - openmetadata-search:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s http://localhost:9200/_cluster/health | grep -qE 'green|yellow'"]
+      interval: 15s
+      retries: 20
+
+  openmetadata-migrate:
+    profiles: [openmetadata]
+    image: openmetadata/server:2.1.2
+    environment: &openmetadata-env
+      DB_DRIVER_CLASS: org.postgresql.Driver
+      DB_SCHEME: postgresql
+      DB_HOST: app-postgres
+      DB_PORT: "5432"
+      DB_USER: ${APP_DB_USER:?set in .env}
+      DB_USER_PASSWORD: ${APP_DB_PASSWORD:?set in .env}
+      OM_DATABASE: openmetadata_db
+      SEARCH_TYPE: elasticsearch
+      ELASTICSEARCH_HOST: openmetadata-search
+      ELASTICSEARCH_PORT: "9200"
+      ELASTICSEARCH_SCHEME: http
+      FERNET_KEY: ${OPENMETADATA_FERNET_KEY:-}
+      # Ingestion runs in the Airflow DAG above, not through the server's own scheduler.
+      PIPELINE_SERVICE_CLIENT_ENABLED: "false"
+    command: ["./bootstrap/openmetadata-ops.sh", "migrate"]
+    depends_on:
+      app-postgres:
+        condition: service_healthy
+      openmetadata-search:
+        condition: service_healthy
+
+  openmetadata-server:
+    <<: *restart
+    profiles: [openmetadata]
+    image: openmetadata/server:2.1.2
+    environment: *openmetadata-env
+    ports: ["127.0.0.1:8585:8585"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:8586/healthcheck"]
+      interval: 15s
+      retries: 40
+    depends_on:
+      openmetadata-migrate:
+        condition: service_completed_successfully
+
+  kafka:
+    <<: *restart
+    profiles: [streaming]
+    image: apache/kafka:4.3.1
+    environment:
+      KAFKA_NODE_ID: "1"
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://credit-kafka-kafka-bootstrap.kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    networks:
+      default:
+        aliases: [credit-kafka-kafka-bootstrap.kafka]
+    healthcheck:
+      test: ["CMD", "/opt/kafka/bin/kafka-broker-api-versions.sh", "--bootstrap-server", "localhost:9092"]
+      interval: 10s
+      timeout: 20s
+      retries: 20
+
+  kafka-topics:
+    profiles: [streaming]
+    image: apache/kafka:4.3.1
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        create() {
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server credit-kafka-kafka-bootstrap.kafka:9092 \
+            --create --if-not-exists --replication-factor 1 --topic "$$@"
+        }
+        for table in application bureau bureau_balance; do
+          create "homecredit.record.$$table" --partitions 3 --config cleanup.policy=compact
+        done
+        create __debezium-heartbeat.homecredit --partitions 1
+        create credit.bureau-merged --partitions 3
+        create credit.bureau-features --partitions 3 --config cleanup.policy=compact
+        create credit.risk-alerts --partitions 3
+        create credit.dlq --partitions 1
+    depends_on:
+      kafka:
+        condition: service_healthy
+
+  schema-registry:
+    <<: *restart
+    profiles: [streaming]
+    image: confluentinc/cp-schema-registry:8.3.2
+    environment:
+      SCHEMA_REGISTRY_HOST_NAME: schema-registry
+      SCHEMA_REGISTRY_LISTENERS: http://0.0.0.0:8081
+      SCHEMA_REGISTRY_KAFKASTORE_BOOTSTRAP_SERVERS: PLAINTEXT://credit-kafka-kafka-bootstrap.kafka:9092
+      SCHEMA_REGISTRY_KAFKASTORE_TOPIC_REPLICATION_FACTOR: "1"
+    networks:
+      default:
+        aliases: [schema-registry.kafka]
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8081/subjects"]
+      interval: 10s
+      retries: 30
+    depends_on:
+      kafka:
+        condition: service_healthy
+
+  source-init:
+    <<: *streaming
+    environment:
+      <<: *source-db
+      SOURCE_DB_USER: ${APP_DB_USER:?set in .env}
+      SOURCE_DB_PASSWORD: ${APP_DB_PASSWORD:?set in .env}
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        python -m data_platform.streaming.source init
+        python -m data_platform.streaming.source seed --rows ${STREAM_SEED_ROWS:-1000} --seed 42
+    depends_on:
+      app-postgres:
+        condition: service_healthy
+
+  kafka-connect:
+    <<: *restart
+    profiles: [streaming]
+    image: docker.io/microwave1005/credit-kafka-connect:0.1.0
+    build:
+      context: ../..
+      dockerfile: infra/docker/kafka-connect.Dockerfile
+    command: ["/opt/kafka/bin/connect-distributed.sh", "/etc/connect/connect.properties"]
+    environment:
+      <<: *source-db
+      SOURCE_DB_USER: debezium
+      SOURCE_DB_PASSWORD: ${DEBEZIUM_DB_PASSWORD:?set in .env}
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:?set in .env}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?set in .env}
+      KAFKA_HEAP_OPTS: -Xms768m -Xmx768m
+      LOG_DIR: /tmp/connect-logs
+    volumes:
+      - ./streaming/connect.properties:/etc/connect/connect.properties:ro
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8083/connectors"]
+      interval: 15s
+      retries: 30
+    depends_on:
+      kafka-topics:
+        condition: service_completed_successfully
+      schema-registry:
+        condition: service_healthy
+
+  connectors:
+    profiles: [streaming]
+    image: docker.io/microwave1005/credit-data-platform:0.1.0
+    environment:
+      KAFKA_CONNECT_URL: http://kafka-connect:8083
+    volumes:
+      - ./streaming/register_connectors.py:/work/register_connectors.py:ro
+      - ../kubernetes/streaming/connectors.yaml:/work/connectors.yaml:ro
+    command: ["python", "/work/register_connectors.py", "/work/connectors.yaml"]
+    depends_on:
+      kafka-connect:
+        condition: service_healthy
+      source-init:
+        condition: service_completed_successfully
+
+  flink-jobmanager:
+    <<: [*flink, *restart]
+    command: jobmanager
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8081/overview"]
+      interval: 10s
+      retries: 30
+    depends_on:
+      seaweedfs:
+        condition: service_healthy
+
+  flink-taskmanager:
+    <<: [*flink, *restart]
+    command: taskmanager
+    healthcheck:
+      # Registered with the job manager, which is what makes it useful.
+      test: ["CMD-SHELL", "curl -s http://flink-jobmanager:8081/overview | grep -q '\"taskmanagers\":[1-9]'"]
+      interval: 10s
+      retries: 30
+    depends_on:
+      flink-jobmanager:
+        condition: service_healthy
+
+  flink-job:
+    <<: *flink
+    entrypoint: ["/bin/bash", "-ec"]
+    command:
+      - |
+        if ! flink list -m flink-jobmanager:8081 -r | grep -q bureau-merge; then
+          flink run -m flink-jobmanager:8081 -d -pyclientexec /opt/venv/bin/python \
+            -pyexec /opt/venv/bin/python -py /opt/job/data_platform/streaming/flink/job.py
+        fi
+    depends_on:
+      flink-taskmanager:
+        condition: service_healthy
+      kafka-topics:
+        condition: service_completed_successfully
+      schema-registry:
+        condition: service_healthy
+
+  # Stream pushes need the views registered before the first dp2 run.
+  feast-apply:
+    <<: *features
+    profiles: [streaming]
+    environment:
+      <<: [*warehouse, *app-db, *feast]
+    command: ["apply"]
+    depends_on:
+      app-postgres:
+        condition: service_healthy
+      feast-redis:
+        condition: service_healthy
+
+  feast-push:
+    <<: *feature-server
+    profiles: [streaming]
+    environment:
+      <<: [*app-db, *feast]
+    command: ["serve", "--role", "push"]
+    depends_on:
+      feast-apply:
+        condition: service_completed_successfully
+
+  feature-writer:
+    <<: [*streaming, *restart]
+    environment:
+      <<: [*warehouse, *kafka-clients]
+      FEAST_SERVER_URL: http://feast-push:6566
+    command: ["python", "-m", "data_platform.streaming.writer"]
+    healthcheck:
+      test: ["CMD-SHELL", 'test -n "$$(find /tmp/feature-writer.alive -mmin -2)"']
+      interval: 30s
+      retries: 10
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+      feast-push:
+        condition: service_healthy
+      kafka-topics:
+        condition: service_completed_successfully
+      schema-registry:
+        condition: service_healthy
+
+volumes:
+  kafka-data:
+  clickhouse-data:
+  app-db-data:
+  feast-redis-data:
+  seaweedfs-data:
+  airflow-auth:
+  airflow-logs:
+  openmetadata-search:

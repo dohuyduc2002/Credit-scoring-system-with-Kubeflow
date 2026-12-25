@@ -1,0 +1,33 @@
+# Table usage and frequent joins from system.query_log.
+source:
+  type: clickhouse-usage
+  serviceName: credit_warehouse
+  serviceConnection:
+    config:
+      type: Clickhouse
+      scheme: clickhouse+http
+      username: ${CLICKHOUSE_USER}
+      password: ${CLICKHOUSE_PASSWORD}
+      hostPort: ${CLICKHOUSE_HOST}:${CLICKHOUSE_PORT}
+  sourceConfig:
+    config:
+      type: DatabaseUsage
+      queryLogDuration: 2
+      resultLimit: 1000
+processor:
+  type: query-parser
+  config: {}
+stage:
+  type: table-usage
+  config:
+    filename: /tmp/openmetadata_table_usage
+bulkSink:
+  type: metadata-usage
+  config:
+    filename: /tmp/openmetadata_table_usage
+workflowConfig:
+  openMetadataServerConfig:
+    hostPort: ${OPENMETADATA_HOST_PORT}
+    authProvider: openmetadata
+    securityConfig:
+      jwtToken: ${OPENMETADATA_JWT_TOKEN}

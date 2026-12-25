@@ -1,0 +1,25 @@
+# Topics and their Avro schemas from the schema registry. No sample messages: they describe applicants.
+source:
+  type: kafka
+  serviceName: credit_kafka
+  serviceConnection:
+    config:
+      type: Kafka
+      bootstrapServers: ${KAFKA_BOOTSTRAP_SERVERS}
+      schemaRegistryURL: ${SCHEMA_REGISTRY_URL}
+  sourceConfig:
+    config:
+      type: MessagingMetadata
+      generateSampleData: false
+      markDeletedTopics: true
+      topicFilterPattern:
+        includes: ["^homecredit\\.record\\..*", "^credit\\..*"]
+sink:
+  type: metadata-rest
+  config: {}
+workflowConfig:
+  openMetadataServerConfig:
+    hostPort: ${OPENMETADATA_HOST_PORT}
+    authProvider: openmetadata
+    securityConfig:
+      jwtToken: ${OPENMETADATA_JWT_TOKEN}

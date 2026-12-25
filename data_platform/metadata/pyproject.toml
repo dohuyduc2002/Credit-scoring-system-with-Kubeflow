@@ -1,0 +1,21 @@
+[project]
+name = "credit-metadata"
+version = "1.0.0"
+description = "OpenMetadata ingestion workflows and governance as code"
+requires-python = ">=3.12,<3.13"
+# The airflow extra is required by the Airflow connector even when it talks to the REST API.
+dependencies = ["openmetadata-ingestion[airflow,clickhouse,dbt,kafka,kafkaconnect,mlflow,postgres]==2.1.2.0"]
+
+[dependency-groups]
+dev = ["pytest>=9", "ruff>=0.14"]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.pytest.ini_options]
+testpaths = ["../../tests/orchestration/openmetadata"]
+addopts = "--confcutdir=../../tests/orchestration/openmetadata"

@@ -1,0 +1,21 @@
+# Registered models and versions.
+source:
+  type: mlflow
+  serviceName: credit_mlflow
+  serviceConnection:
+    config:
+      type: Mlflow
+      trackingUri: ${MLFLOW_TRACKING_URI}
+      registryUri: ${MLFLOW_TRACKING_URI}
+  sourceConfig:
+    config:
+      type: MlModelMetadata
+sink:
+  type: metadata-rest
+  config: {}
+workflowConfig:
+  openMetadataServerConfig:
+    hostPort: ${OPENMETADATA_HOST_PORT}
+    authProvider: openmetadata
+    securityConfig:
+      jwtToken: ${OPENMETADATA_JWT_TOKEN}

@@ -1,0 +1,27 @@
+# DAGs, tasks and run status through the Airflow REST API (no metadata database access).
+source:
+  type: airflow
+  serviceName: credit_airflow
+  serviceConnection:
+    config:
+      type: Airflow
+      hostPort: ${AIRFLOW_API_URL}
+      numberOfStatus: 10
+      connection:
+        type: RestAPI
+        apiVersion: v2
+        authConfig:
+          username: ${AIRFLOW_API_USERNAME}
+          password: ${AIRFLOW_API_PASSWORD}
+  sourceConfig:
+    config:
+      type: PipelineMetadata
+sink:
+  type: metadata-rest
+  config: {}
+workflowConfig:
+  openMetadataServerConfig:
+    hostPort: ${OPENMETADATA_HOST_PORT}
+    authProvider: openmetadata
+    securityConfig:
+      jwtToken: ${OPENMETADATA_JWT_TOKEN}

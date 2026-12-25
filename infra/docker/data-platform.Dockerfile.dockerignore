@@ -1,0 +1,9 @@
+*
+!data_platform
+!ai_platform
+**/.venv
+**/__pycache__
+**/target
+**/logs
+**/.pytest_cache
+!infra/docker/seed.py

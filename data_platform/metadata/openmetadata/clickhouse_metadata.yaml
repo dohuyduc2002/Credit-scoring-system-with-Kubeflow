@@ -1,0 +1,27 @@
+# Warehouse tables and columns. ClickHouse databases appear as schemas of one database, "default".
+source:
+  type: clickhouse
+  serviceName: credit_warehouse
+  serviceConnection:
+    config:
+      type: Clickhouse
+      scheme: clickhouse+http
+      username: ${CLICKHOUSE_USER}
+      password: ${CLICKHOUSE_PASSWORD}
+      hostPort: ${CLICKHOUSE_HOST}:${CLICKHOUSE_PORT}
+  sourceConfig:
+    config:
+      type: DatabaseMetadata
+      includeViews: true
+      markDeletedTables: true
+      schemaFilterPattern:
+        includes: ["^bronze$", "^silver$", "^gold$", "^snapshots$", "^stream$"]
+sink:
+  type: metadata-rest
+  config: {}
+workflowConfig:
+  openMetadataServerConfig:
+    hostPort: ${OPENMETADATA_HOST_PORT}
+    authProvider: openmetadata
+    securityConfig:
+      jwtToken: ${OPENMETADATA_JWT_TOKEN}

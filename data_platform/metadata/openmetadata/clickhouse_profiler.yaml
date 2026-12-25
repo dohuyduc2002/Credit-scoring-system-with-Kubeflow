@@ -1,0 +1,28 @@
+# Column statistics for the modelled layers. No sample data: rows describe applicants.
+source:
+  type: clickhouse
+  serviceName: credit_warehouse
+  serviceConnection:
+    config:
+      type: Clickhouse
+      scheme: clickhouse+http
+      username: ${CLICKHOUSE_USER}
+      password: ${CLICKHOUSE_PASSWORD}
+      hostPort: ${CLICKHOUSE_HOST}:${CLICKHOUSE_PORT}
+  sourceConfig:
+    config:
+      type: Profiler
+      schemaFilterPattern:
+        includes: ["^silver$", "^gold$"]
+processor:
+  type: orm-profiler
+  config: {}
+sink:
+  type: metadata-rest
+  config: {}
+workflowConfig:
+  openMetadataServerConfig:
+    hostPort: ${OPENMETADATA_HOST_PORT}
+    authProvider: openmetadata
+    securityConfig:
+      jwtToken: ${OPENMETADATA_JWT_TOKEN}

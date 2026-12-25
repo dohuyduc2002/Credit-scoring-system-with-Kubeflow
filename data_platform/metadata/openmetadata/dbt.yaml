@@ -1,0 +1,21 @@
+# dbt models, lineage and test results. DBT_ARTIFACTS_DIR is set by the DAG task.
+source:
+  type: dbt
+  serviceName: credit_warehouse
+  sourceConfig:
+    config:
+      type: DBT
+      dbtConfigSource:
+        dbtConfigType: local
+        dbtManifestFilePath: ${DBT_ARTIFACTS_DIR}/manifest.json
+        dbtCatalogFilePath: ${DBT_ARTIFACTS_DIR}/catalog.json
+        dbtRunResultsFilePath: ${DBT_ARTIFACTS_DIR}/run_results.json
+sink:
+  type: metadata-rest
+  config: {}
+workflowConfig:
+  openMetadataServerConfig:
+    hostPort: ${OPENMETADATA_HOST_PORT}
+    authProvider: openmetadata
+    securityConfig:
+      jwtToken: ${OPENMETADATA_JWT_TOKEN}

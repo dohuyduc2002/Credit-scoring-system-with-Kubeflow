@@ -1,0 +1,23 @@
+# Debezium source and ClickHouse sink connectors.
+source:
+  type: kafkaconnect
+  serviceName: credit_kafka_connect
+  serviceConnection:
+    config:
+      type: KafkaConnect
+      hostPort: ${KAFKA_CONNECT_URL}
+      messagingServiceName: credit_kafka
+  sourceConfig:
+    config:
+      type: PipelineMetadata
+      lineageInformation:
+        dbServiceNames: ["credit_warehouse"]
+sink:
+  type: metadata-rest
+  config: {}
+workflowConfig:
+  openMetadataServerConfig:
+    hostPort: ${OPENMETADATA_HOST_PORT}
+    authProvider: openmetadata
+    securityConfig:
+      jwtToken: ${OPENMETADATA_JWT_TOKEN}

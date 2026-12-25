@@ -1,0 +1,24 @@
+# Dashboards and charts provisioned from data_platform/bi/metabase.
+source:
+  type: metabase
+  serviceName: credit_metabase
+  serviceConnection:
+    config:
+      type: Metabase
+      username: ${METABASE_ADMIN_EMAIL}
+      password: ${METABASE_ADMIN_PASSWORD}
+      hostPort: ${METABASE_URL}
+  sourceConfig:
+    config:
+      type: DashboardMetadata
+      lineageInformation:
+        dbServiceNames: ["credit_warehouse"]
+sink:
+  type: metadata-rest
+  config: {}
+workflowConfig:
+  openMetadataServerConfig:
+    hostPort: ${OPENMETADATA_HOST_PORT}
+    authProvider: openmetadata
+    securityConfig:
+      jwtToken: ${OPENMETADATA_JWT_TOKEN}

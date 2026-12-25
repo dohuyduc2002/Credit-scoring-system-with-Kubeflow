@@ -1,0 +1,103 @@
+# Metric values come from gold.metric_daily (defined in MetricFlow, published by publish-metrics);
+# gold.obt_application_risk only supplies portfolio drill-downs that are plain counts. stream.bureau_merged only shows how fresh the stream is. ClickHouse SQL.
+database: Credit warehouse
+collection:
+  name: Credit risk
+  description: Provisioned from data_platform/bi/metabase. Changes made in the UI are overwritten.
+dashboard:
+  name: Credit portfolio
+  description: Application volume, exposure and repayment risk.
+# position: [row, column, width, height] on the 24-column grid.
+questions:
+  - name: Applications
+    display: scalar
+    position: [0, 0, 6, 3]
+    sql: |
+      SELECT sum(metric_value) AS applications
+      FROM gold.metric_daily
+      WHERE metric_name = 'application_count' AND dimension_name = 'all'
+  - name: Credit applied for
+    display: scalar
+    position: [0, 6, 6, 3]
+    sql: |
+      SELECT sum(metric_value) AS total_credit_amount
+      FROM gold.metric_daily
+      WHERE metric_name = 'total_credit_amount' AND dimension_name = 'all'
+  - name: Applications per month by contract type
+    display: bar
+    position: [3, 0, 12, 6]
+    visualization_settings:
+      graph.dimensions: [month, contract_type]
+      graph.metrics: [applications]
+      stackable.stack_type: stacked
+    sql: |
+      SELECT toStartOfMonth(metric_date) AS month,
+             dimension_value AS contract_type,
+             sum(metric_value) AS applications
+      FROM gold.metric_daily
+      WHERE metric_name = 'application_count' AND dimension_name = 'name_contract_type'
+      GROUP BY 1, 2
+      ORDER BY 1, 2
+  - name: Cumulative credit applied for
+    display: line
+    position: [3, 12, 12, 6]
+    visualization_settings:
+      graph.dimensions: [metric_date]
+      graph.metrics: [cumulative_credit_amount]
+    sql: |
+      SELECT metric_date, metric_value AS cumulative_credit_amount
+      FROM gold.metric_daily
+      WHERE metric_name = 'cumulative_credit_amount' AND dimension_name = 'all'
+      ORDER BY metric_date
+  - name: Daily default rate
+    display: line
+    position: [9, 0, 12, 6]
+    visualization_settings:
+      graph.dimensions: [metric_date]
+      graph.metrics: [default_rate]
+    sql: |
+      SELECT metric_date, metric_value AS default_rate
+      FROM gold.metric_daily
+      WHERE metric_name = 'default_rate' AND dimension_name = 'all'
+      ORDER BY metric_date
+  - name: Daily late payment rate
+    display: line
+    position: [9, 12, 12, 6]
+    visualization_settings:
+      graph.dimensions: [metric_date]
+      graph.metrics: [late_payment_rate]
+    sql: |
+      SELECT metric_date, metric_value AS late_payment_rate
+      FROM gold.metric_daily
+      WHERE metric_name = 'late_payment_rate' AND dimension_name = 'all'
+      ORDER BY metric_date
+  - name: Applications by income type
+    display: row
+    position: [15, 0, 12, 6]
+    visualization_settings:
+      graph.dimensions: [income_type]
+      graph.metrics: [applications]
+    sql: |
+      SELECT dimension_value AS income_type, sum(metric_value) AS applications
+      FROM gold.metric_daily
+      WHERE metric_name = 'application_count' AND dimension_name = 'name_income_type'
+      GROUP BY 1
+      ORDER BY 2 DESC
+  - name: Portfolio by external risk band
+    display: table
+    position: [15, 12, 12, 6]
+    sql: |
+      SELECT external_risk_band,
+             count() AS applications,
+             count(target) AS with_outcome,
+             countIf(target = 1) AS defaults
+      FROM gold.obt_application_risk
+      GROUP BY 1
+      ORDER BY 1
+  # Written by the streaming sink; empty (null) where streaming is not running.
+  - name: Last bureau change received from the stream
+    display: scalar
+    position: [21, 0, 12, 3]
+    sql: |
+      SELECT maxOrNull(parseDateTime64BestEffort(updated, 6, 'UTC')) AS last_bureau_change
+      FROM stream.bureau_merged
