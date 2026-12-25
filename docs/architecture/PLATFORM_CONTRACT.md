@@ -164,8 +164,8 @@ by `event_timestamp`: 70/15/15. Local paths work too (`file://` or a plain path)
 
 ## Namespaces and exposure
 
-`data-platform` (Airflow, ClickHouse, Postgres `app-postgres`, Redis, Metabase, SeaweedFS), `kafka`, `flink`, `agent-gateway`, `openmetadata`, `mlflow`, `credit-serving`,
+`data-platform` (Airflow, ClickHouse, Postgres `app-postgres`, Redis, Metabase, SeaweedFS), `kafka`, `flink`, `keda`, `agent-gateway`, `openmetadata`, `mlflow`, `credit-serving`,
 `credit-agents`, `kagent`, `monitoring`, `kubeflow`. External traffic uses the Gateway API on Istio
-(`Gateway` `platform-gateway` in `platform-ingress`, one `HTTPRoute` per service); ingress-nginx is retired.
+(`Gateway` `platform-gateway` in `platform-ingress`, one `HTTPRoute` per public service; Kafka UI has no login and no route); ingress-nginx is retired.
 Hosts keep the `*.ducdh.com` pattern. No credentials in git: manifests reference Secrets by name.
 Every workload runs non-root with requests, limits and probes.

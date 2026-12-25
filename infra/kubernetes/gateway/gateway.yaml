@@ -33,7 +33,7 @@ spec:
             matchExpressions:
               - key: kubernetes.io/metadata.name
                 operator: In
-                values: [data-platform, openmetadata, mlflow, credit-serving, monitoring, istio-system]
+                values: [data-platform, openmetadata, mlflow, credit-serving, credit-agents, monitoring, istio-system]
 ---
 # Keep the client address so the source allowlist in authorization.yaml works.
 apiVersion: v1

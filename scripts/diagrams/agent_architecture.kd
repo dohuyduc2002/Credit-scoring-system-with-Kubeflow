@@ -1,0 +1,97 @@
+# Agent layer overview (KubeDiagrams declarative diagram). Node names are "title|line|line"; `ref` says where
+# the node is defined and is checked by tests/infra/test_diagrams.py, which looks for the resource name (or
+# `shown_as`) in the label.
+# Arrows point from the caller or writer. The one exception: the Kafka topic points to its consumer.
+# The "review", "agent sandbox" and "tools" boxes are all namespace credit-agents.
+x-style:
+  namespace: &namespace
+    type: diagrams.k8s.group.Namespace
+    graph_attr: {style: "rounded,dashed", bgcolor: "#FBFCFE", pencolor: "#5F6B7A"}
+
+diagram:
+  nodes:
+    analyst: {name: "Credit analyst|makes the decision", type: diagrams.onprem.client.User, ref: external}
+    alerts: {name: "credit.risk-alerts|Kafka topic", type: diagrams.onprem.queue.Kafka, ref: "k8s:KafkaTopic/risk-alerts", shown_as: "risk-alerts"}
+  clusters:
+    review:
+      <<: *namespace
+      name: "review"
+      nodes:
+        review_api: {name: "credit-review-api", type: diagrams.k8s.compute.Deployment, ref: "k8s:Deployment/credit-review-api"}
+        worker: {name: "credit-review-worker|one review per alert", type: diagrams.k8s.compute.Deployment, ref: "k8s:Deployment/credit-review-worker"}
+    kagent:
+      <<: *namespace
+      name: kagent
+      nodes:
+        controller: {name: "kagent|controller, A2A", icon: docs/architecture/diagrams/icons/kagent.png, ref: "helm:kagent"}
+    agents:
+      <<: *namespace
+      name: "agent sandbox"
+      nodes:
+        coordinator: {name: "credit-coordinator|Agent on Substrate;|its key calls the LLM|for all four agents", icon: docs/architecture/diagrams/icons/kagent.png, ref: "k8s:Agent/credit-coordinator"}
+        risk: {name: "risk-analyst|AsTool subagent", icon: docs/architecture/diagrams/icons/kagent.png, ref: "k8s:AgentTemplate/risk-analyst"}
+        policy: {name: "policy-specialist|AsTool subagent", icon: docs/architecture/diagrams/icons/kagent.png, ref: "k8s:AgentTemplate/policy-specialist"}
+        monitoring: {name: "monitoring-specialist|AsTool subagent", icon: docs/architecture/diagrams/icons/kagent.png, ref: "k8s:AgentTemplate/monitoring-specialist"}
+    gateway:
+      <<: *namespace
+      name: agent-gateway
+      nodes:
+        agentgateway: {name: "agent-gateway|only path to the LLM|and the MCP tools;|per-caller keys, limits", type: diagrams.k8s.compute.Deployment, ref: "k8s:Deployment/agent-gateway"}
+    tools:
+      <<: *namespace
+      name: "tools"
+      nodes:
+        credit_mcp: {name: "credit-mcp|MCP tool server", type: diagrams.k8s.compute.Deployment, ref: "k8s:Deployment/credit-mcp"}
+        insights_mcp: {name: "insights-mcp|MCP tool server", type: diagrams.k8s.compute.Deployment, ref: "k8s:Deployment/insights-mcp"}
+    serving:
+      <<: *namespace
+      name: credit-serving
+      nodes:
+        llm: {name: "credit-llm|KServe, vLLM|Qwen3-0.6B", icon: docs/architecture/diagrams/icons/kserve.png, ref: "k8s:InferenceService/credit-llm"}
+        api: {name: "credit-api|FastAPI", type: diagrams.k8s.compute.Deployment, ref: "k8s:Deployment/credit-api"}
+        scorer: {name: "credit-scorer|KServe", icon: docs/architecture/diagrams/icons/kserve.png, ref: "k8s:InferenceService/credit-scorer"}
+    data:
+      <<: *namespace
+      name: data-platform
+      nodes:
+        reviews: {name: "ops.credit_reviews|app-postgres", type: diagrams.onprem.database.Postgresql, ref: "path:data_platform/ingestion/sql/app_db/004_credit_reviews.sql"}
+        feast: {name: "feast-server|served features", type: diagrams.k8s.compute.Deployment, ref: "k8s:Deployment/feast-server"}
+        chunks: {name: "rag.document_chunks|app-postgres, pgvector", type: diagrams.onprem.database.Postgresql, ref: "path:ai_platform/agents/rag/schema.sql"}
+        metrics: {name: "serving.metric_daily|app-postgres", type: diagrams.onprem.database.Postgresql, ref: "dag:dp2_bronze_to_gold.publish_serving"}
+        drift: {name: "ops.drift_reports|app-postgres", type: diagrams.onprem.database.Postgresql, ref: "path:data_platform/ingestion/sql/app_db/002_ops.sql"}
+        rag_dag: {name: "rag_policy_ingestion|Airflow DAG", type: diagrams.onprem.workflow.Airflow, ref: "dag:rag_policy_ingestion"}
+        monitoring_dag: {name: "model_monitoring|Airflow DAG", type: diagrams.onprem.workflow.Airflow, ref: "dag:model_monitoring"}
+
+  # Red: review flow. Purple: delegation. Green: calls through agent-gateway. Blue: data and model calls.
+  edges:
+    - {from: analyst, to: review.review_api, label: "requests,\ndecides", color: "#CF222E"}
+    - {from: alerts, to: review.worker, color: "#CF222E"}
+    - {from: review.review_api, to: kagent.controller, label: A2A, color: "#8250DF"}
+    - {from: review.worker, to: kagent.controller, label: A2A, color: "#8250DF"}
+    - {from: kagent.controller, to: agents.coordinator, color: "#8250DF"}
+    - {from: agents.coordinator, to: agents.risk, color: "#8250DF"}
+    - {from: agents.coordinator, to: agents.policy, color: "#8250DF"}
+    - {from: agents.coordinator, to: agents.monitoring, color: "#8250DF"}
+
+    - {from: agents.risk, to: gateway.agentgateway, color: "#1A7F37"}
+    - {from: agents.policy, to: gateway.agentgateway, label: "MCP, own key", color: "#1A7F37"}
+    - {from: agents.monitoring, to: gateway.agentgateway, color: "#1A7F37"}
+    - {from: agents.coordinator, to: gateway.agentgateway, color: "#1A7F37"}
+    - {from: review.review_api, to: gateway.agentgateway, color: "#1A7F37"}
+    - {from: review.worker, to: gateway.agentgateway, label: "re-reads evidence", color: "#1A7F37"}
+
+    - {from: gateway.agentgateway, to: serving.llm, label: "OpenAI API", color: "#1F6FEB"}
+    - {from: gateway.agentgateway, to: tools.credit_mcp, label: MCP, color: "#1A7F37"}
+    - {from: gateway.agentgateway, to: tools.insights_mcp, label: MCP, color: "#1A7F37"}
+
+    - {from: tools.credit_mcp, to: serving.api, label: "features, score", color: "#1F6FEB"}
+    - {from: serving.api, to: serving.scorer, label: score, color: "#1F6FEB"}
+    - {from: serving.api, to: data.feast, color: "#1F6FEB"}
+    - {from: tools.credit_mcp, to: data.chunks, label: search, color: "#1F6FEB"}
+    - {from: tools.insights_mcp, to: data.metrics, color: "#1F6FEB"}
+    - {from: tools.insights_mcp, to: data.drift, color: "#1F6FEB"}
+    - {from: data.chunks, to: data.rag_dag, label: "indexes", color: "#5F6B7A", arrow: back}
+    - {from: data.drift, to: data.monitoring_dag, label: "writes", color: "#5F6B7A", arrow: back}
+
+    - {from: review.review_api, to: data.reviews, label: "review, decision", color: "#CF222E"}
+    - {from: review.worker, to: data.reviews, color: "#CF222E"}

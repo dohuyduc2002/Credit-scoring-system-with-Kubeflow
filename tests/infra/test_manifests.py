@@ -149,7 +149,7 @@ def test_every_route_backend_exists_and_hosts_are_unique():
                 hosts.extend(route["spec"]["hostnames"])
     assert len(hosts) == len(set(hosts))
     assert {"mlflow", "metabase", "airflow-api-server", "openmetadata", "credit-api", "grafana",
-            "jaeger", "seaweedfs-all-in-one", "istio-ingressgateway"} <= exposed  # fmt: skip
+            "jaeger", "seaweedfs-all-in-one", "istio-ingressgateway", "credit-review-api"} <= exposed  # fmt: skip
 
 
 def secret_references(node: object):

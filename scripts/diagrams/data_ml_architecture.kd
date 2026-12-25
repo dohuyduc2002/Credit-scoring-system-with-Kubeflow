@@ -1,0 +1,131 @@
+# Data platform and ML platform overview (KubeDiagrams declarative diagram).
+# Node names are "title|line|line". `ref` says where the node is defined; tests/infra/test_diagrams.py
+# checks every one, so the picture cannot drift from the repository.
+# Arrows follow the data through the pipelines; on the request path and between services they point from the
+# caller (client to gateway to credit-api to credit-scorer and feast-server). Streaming: streaming_architecture.kd.
+x-style:
+  namespace: &namespace
+    type: diagrams.k8s.group.Namespace
+    graph_attr: {style: "rounded,dashed", bgcolor: "#FBFCFE", pencolor: "#5F6B7A"}
+
+diagram:
+  nodes:
+    generator: {name: "Home Credit data|synthetic generator", type: diagrams.programming.language.Python, ref: "path:data_platform/generation"}
+    client: {name: "API client", type: diagrams.onprem.client.User, ref: external}
+    elk: {name: "Logstash|ELK VM", type: diagrams.elastic.elasticsearch.Logstash, ref: "path:infra/kubernetes/observability/filebeat.yaml"}
+  clusters:
+    ci:
+      name: "CI/CD"
+      graph_attr: {style: "rounded,dashed", bgcolor: "#FBFCFE", pencolor: "#5F6B7A"}
+      nodes:
+        github: {name: "GitHub|this repository", type: diagrams.onprem.vcs.Github, ref: external}
+        jenkins: {name: "Jenkins|test, build, approve", type: diagrams.onprem.ci.Jenkins, ref: "path:Jenkinsfile"}
+        dockerhub: {name: "Docker Hub|docker.io/microwave1005", type: diagrams.onprem.container.Docker, ref: "path:Jenkinsfile"}
+    data:
+      <<: *namespace
+      name: data-platform
+      nodes:
+        landing: {name: "SeaweedFS landing/|GCS in the cloud", icon: docs/architecture/diagrams/icons/seaweedfs.png, ref: "helm:seaweedfs"}
+        dp1: {name: "dp1_landing_to_bronze|Airflow DAG", type: diagrams.onprem.workflow.Airflow, ref: "dag:dp1_landing_to_bronze"}
+        bronze: {name: "bronze|ClickHouse", type: diagrams.onprem.database.Clickhouse, ref: "k8s:StatefulSet/clickhouse", shown_as: ClickHouse}
+        dp2: {name: "dp2_bronze_to_gold|Airflow + dbt (Cosmos)", type: diagrams.onprem.analytics.Dbt, ref: "dag:dp2_bronze_to_gold"}
+        gold: {name: "silver, gold|ClickHouse", type: diagrams.onprem.database.Clickhouse, ref: "path:data_platform/dbt/models/gold"}
+        metrics: {name: "serving.metric_daily|app-postgres", type: diagrams.onprem.database.Postgresql, ref: "dag:dp2_bronze_to_gold.publish_serving"}
+        metabase: {name: "Metabase|dashboards", type: diagrams.onprem.analytics.Metabase, ref: "k8s:Deployment/metabase"}
+        dp3: {name: "dp3_training_snapshot|Airflow DAG", type: diagrams.onprem.workflow.Airflow, ref: "dag:dp3_training_snapshot"}
+        snapshot: {name: "SeaweedFS snapshots/|train, validation, test", icon: docs/architecture/diagrams/icons/seaweedfs.png, ref: "helm:seaweedfs"}
+        om_dag: {name: "openmetadata_ingestion|Airflow DAG", type: diagrams.onprem.workflow.Airflow, ref: "dag:openmetadata_ingestion"}
+    online:
+      <<: *namespace
+      name: "data-platform: Feast"
+      nodes:
+        redis: {name: "feast-redis|online store", type: diagrams.onprem.inmemory.Redis, ref: "k8s:StatefulSet/feast-redis"}
+        feast: {name: "feast-server|read only", type: diagrams.k8s.compute.Deployment, ref: "k8s:Deployment/feast-server"}
+    drift:
+      <<: *namespace
+      name: "data-platform: drift"
+      nodes:
+        predictions: {name: "ops.prediction_log|app-postgres", type: diagrams.onprem.database.Postgresql, ref: "k8s:StatefulSet/app-postgres"}
+        monitoring_dag: {name: "model_monitoring|Airflow DAG, PSI drift", type: diagrams.onprem.workflow.Airflow, ref: "dag:model_monitoring"}
+    om:
+      <<: *namespace
+      name: openmetadata
+      nodes:
+        openmetadata: {name: "OpenMetadata|catalog, lineage, quality", icon: docs/architecture/diagrams/icons/openmetadata.png, ref: "helm:openmetadata"}
+    kubeflow:
+      <<: *namespace
+      name: "kubeflow (Kubeflow Pipelines)"
+      nodes:
+        validate: {name: "validate_snapshot", type: diagrams.onprem.workflow.Kubeflow, ref: "kfp:validate_snapshot"}
+        train: {name: "train_candidate x4|baseline, logreg,|xgb, lgbm", type: diagrams.onprem.workflow.Kubeflow, ref: "kfp:train_candidate"}
+        select: {name: "select_model", type: diagrams.onprem.workflow.Kubeflow, ref: "kfp:select_model"}
+        register: {name: "evaluate_and_register", type: diagrams.onprem.workflow.Kubeflow, ref: "kfp:evaluate_and_register"}
+    mlflow_ns:
+      <<: *namespace
+      name: mlflow
+      nodes:
+        mlflow: {name: "MLflow|credit-underwriting|champion / challenger", icon: docs/architecture/diagrams/icons/mlflow.png, ref: "helm:mlflow"}
+    serving:
+      <<: *namespace
+      name: credit-serving
+      nodes:
+        scorer: {name: "credit-scorer|KServe InferenceService", icon: docs/architecture/diagrams/icons/kserve.png, ref: "k8s:InferenceService/credit-scorer"}
+        api: {name: "credit-api|FastAPI", type: diagrams.k8s.compute.Deployment, ref: "k8s:Deployment/credit-api"}
+    ingress:
+      <<: *namespace
+      name: platform-ingress
+      nodes:
+        gateway: {name: "platform-gateway|Gateway API on Istio", type: diagrams.onprem.network.Istio, ref: "k8s:Gateway/platform-gateway"}
+    monitoring:
+      <<: *namespace
+      name: monitoring
+      nodes:
+        prometheus: {name: "Prometheus|scrapes credit-api|and other services", type: diagrams.onprem.monitoring.Prometheus, ref: "helm:kube-prometheus-stack"}
+        grafana: {name: "Grafana", type: diagrams.onprem.monitoring.Grafana, ref: "helm:kube-prometheus-stack"}
+        otel: {name: "otel-collector|OTLP from services", icon: docs/architecture/diagrams/icons/opentelemetry.png, ref: "helm:otel-collector"}
+        jaeger: {name: "Jaeger", type: diagrams.onprem.tracing.Jaeger, ref: "helm:jaeger"}
+        filebeat: {name: "filebeat|DaemonSet", type: diagrams.elastic.beats.Filebeat, ref: "k8s:DaemonSet/filebeat"}
+
+  # Blue: data flow. Purple: model lifecycle. Green: online requests. Red: drift and retraining. Grey: operations.
+  edges:
+    - {from: generator, to: data.landing, label: "parquet batch", color: "#1F6FEB"}
+    - {from: data.landing, to: data.dp1, color: "#1F6FEB"}
+    - {from: data.dp1, to: data.bronze, label: load, color: "#1F6FEB"}
+    - {from: data.bronze, to: data.dp2, color: "#1F6FEB"}
+    - {from: data.dp2, to: data.gold, label: "build, test", color: "#1F6FEB"}
+    - {from: data.gold, to: data.metabase, label: SQL, color: "#1F6FEB"}
+    - {from: data.gold, to: data.metrics, label: "publish-serving", color: "#1F6FEB"}
+    - {from: data.gold, to: online.redis, label: "Feast materialize", color: "#1F6FEB"}
+    - {from: data.gold, to: data.dp3, label: features, color: "#1F6FEB"}
+    - {from: data.dp3, to: data.snapshot, color: "#1F6FEB"}
+    - {from: data.om_dag, to: om.openmetadata, label: "metadata, lineage", color: "#5F6B7A"}
+
+    - {from: data.snapshot, to: kubeflow.validate, color: "#8250DF"}
+    - {from: kubeflow.validate, to: kubeflow.train, color: "#8250DF"}
+    - {from: kubeflow.train, to: kubeflow.select, color: "#8250DF"}
+    - {from: kubeflow.select, to: kubeflow.register, color: "#8250DF"}
+    - {from: kubeflow.register, to: mlflow_ns.mlflow, label: register, color: "#8250DF"}
+    - {from: mlflow_ns.mlflow, to: serving.scorer, label: "loads champion", color: "#8250DF"}
+
+    - {from: serving.scorer, to: serving.api, label: "V2 infer", color: "#1A7F37", arrow: back}
+    - {from: serving.api, to: ingress.gateway, color: "#1A7F37", arrow: back}
+    - {from: online.redis, to: online.feast, color: "#1A7F37", arrow: back}
+    - {from: online.feast, to: serving.api, label: features, color: "#1A7F37", arrow: back}
+    - {from: ingress.gateway, to: client, label: HTTPS, color: "#1A7F37", arrow: back}
+
+    - {from: serving.api, to: drift.predictions, label: "logs predictions", color: "#CF222E"}
+    - {from: drift.predictions, to: drift.monitoring_dag, color: "#CF222E"}
+    - {from: drift.monitoring_dag, to: kubeflow.validate, label: "drift: retrain     ", color: "#CF222E", style: bold, constraint: "false"}
+
+    - {from: ci.github, to: ci.jenkins, color: "#5F6B7A"}
+    - {from: ci.jenkins, to: ci.dockerhub, label: "push images", color: "#5F6B7A"}
+    - {from: ci.jenkins, to: mlflow_ns.mlflow, label: "promote", color: "#5F6B7A", style: dashed}
+    - {from: monitoring.grafana, to: monitoring.prometheus, color: "#5F6B7A"}
+    - {from: monitoring.otel, to: monitoring.jaeger, label: traces, color: "#5F6B7A"}
+    - {from: monitoring.filebeat, to: elk, label: logs, color: "#5F6B7A"}
+
+
+    # Layout only: put monitoring under training instead of at the far left.
+    - {from: kubeflow.validate, to: monitoring.grafana, style: invis}
+    - {from: kubeflow.validate, to: monitoring.otel, style: invis}
+    - {from: kubeflow.validate, to: monitoring.filebeat, style: invis}

@@ -1,0 +1,177 @@
+# KubeDiagrams configuration for the manifest-derived diagrams: custom resources, their references, less noise.
+# Paths are relative to the repository root.
+# Arrows point from the resource that names or selects another to the one it names (a scaler to what it
+# scales, a connector to its topics); HTTPRoutes are drawn along the traffic instead.
+
+edges:
+  # Ranks a topic left of its cluster without drawing a line per topic.
+  MEMBER: {color: black, style: invis}
+
+clusters: # one box per namespace, no nested label boxes
+  - {label: app.kubernetes.io/instance, show: false}
+  - {label: app.kubernetes.io/name, show: false}
+  - {label: app.kubernetes.io/component, show: false}
+  - {label: app, show: false}
+
+nodes:
+  Namespace/v1: {show: false}
+  ServiceAccount/v1: {show: false}
+  PodDisruptionBudget/policy/v1: {show: false}
+
+  Agent/api.kagent.dev/v1alpha3:
+    scope: Namespaced
+    custom_icon: docs/architecture/diagrams/icons/kagent.png
+    edges: |
+      for path, kind in (("spec.template.ref.name", "AgentTemplate"), ("spec.harnessRef.name", "Harness")):
+        edges.add_edge_to(path, ".", get_namespace(resource), kind, "api.kagent.dev/v1alpha3", "REFERENCE")
+      for policy in query_path(resource, "spec.egressPolicyRefs", []):
+        edges.add_edge_to("spec.egressPolicyRefs", policy["name"], get_namespace(resource),
+                          "EgressPolicy", "api.kagent.dev/v1alpha3", "REFERENCE")
+
+  AgentTemplate/api.kagent.dev/v1alpha3:
+    scope: Namespaced
+    custom_icon: docs/architecture/diagrams/icons/kagent.png
+    edges: |
+      ns = get_namespace(resource)
+      edges.add_edge_to("spec.modelConfig.name", ".", ns, "ModelConfig", "api.kagent.dev/v1alpha3", "REFERENCE")
+      for tool in query_path(resource, "spec.tools", []):
+        if "mcp" in tool:
+          edges.add_edge_to("spec.tools", tool["mcp"]["server"]["name"], ns,
+                            "RemoteMCPServer", "api.kagent.dev/v1alpha3", "REFERENCE")
+        if "subAgent" in tool:
+          edges.add_edge_to("spec.tools", tool["subAgent"]["templateRef"]["name"], ns,
+                            "AgentTemplate", "api.kagent.dev/v1alpha3", "COMMUNICATION")
+
+  ModelConfig/api.kagent.dev/v1alpha3:
+    scope: Namespaced
+    custom_icon: docs/architecture/diagrams/icons/kagent.png
+
+  Harness/api.kagent.dev/v1alpha3:
+    scope: Namespaced
+    custom_icon: docs/architecture/diagrams/icons/kagent.png
+
+  EgressPolicy/api.kagent.dev/v1alpha3:
+    scope: Namespaced
+    custom_icon: docs/architecture/diagrams/icons/kagent.png
+
+  RemoteMCPServer/api.kagent.dev/v1alpha3:
+    scope: Namespaced
+    custom_icon: docs/architecture/diagrams/icons/kagent.png
+    edges: |
+      host = resource["spec"]["url"].split("//")[1].split(".")
+      edges.add_edge_to("spec.url", host[0], host[1], "Service", "v1", "REFERENCE")
+
+  InferenceService/serving.kserve.io/v1beta1:
+    scope: Namespaced
+    custom_icon: docs/architecture/diagrams/icons/kserve.png
+    edges: |
+      # Policies select KServe's pods by a label that exists only in the cluster.
+      for rid, other in resources.items():
+        labels = query_path(other, "spec.podSelector.matchLabels", {})
+        if labels.get("serving.kserve.io/inferenceservice") == get_name(resource):
+          edges.add_edge("metadata.name", [rid, edges.rid, "SELECTOR"])
+
+  ServiceMonitor/monitoring.coreos.com/v1:
+    scope: Namespaced
+    diagram_node_classname: diagrams.onprem.monitoring.Prometheus
+    edges: |
+      edges.add_all_resources_matching_labels("Service", "spec.selector.matchLabels")
+
+  PrometheusRule/monitoring.coreos.com/v1:
+    scope: Namespaced
+    diagram_node_classname: diagrams.onprem.monitoring.Prometheus
+
+  ClusterIssuer/cert-manager.io/v1:
+    scope: Cluster
+    custom_icon: docs/architecture/diagrams/icons/cert-manager.png
+    edges: |
+      secret = query_path(resource, "spec.ca.secretName")
+      for rid, other in resources.items():
+        if other.get("kind") == "Certificate" and query_path(other, "spec.secretName") == secret:
+          edges.add_edge_to_rid("spec.ca.secretName", rid, "REFERENCE")
+
+  Certificate/cert-manager.io/v1:
+    scope: Namespaced
+    custom_icon: docs/architecture/diagrams/icons/cert-manager.png
+    edges: |
+      edges.add_edge_to("spec.issuerRef.name", ".", None, "ClusterIssuer", "cert-manager.io/v1", "REFERENCE")
+
+  AuthorizationPolicy/security.istio.io/v1:
+    scope: Namespaced
+    diagram_node_classname: diagrams.onprem.network.Istio
+    edges: |
+      for target in query_path(resource, "spec.targetRefs", []):
+        edges.add_edge_to("spec.targetRefs", target["name"], get_namespace(resource),
+                          target["kind"], target["group"] + "/v1", "REFERENCE")
+
+  PodDefault/kubeflow.org/v1alpha1:
+    scope: Namespaced
+    diagram_node_classname: diagrams.onprem.workflow.Kubeflow
+
+  # Strimzi, Flink and KEDA resources.
+  Kafka/kafka.strimzi.io/v1:
+    scope: Namespaced
+    diagram_node_classname: diagrams.onprem.queue.Kafka
+
+  KafkaNodePool/kafka.strimzi.io/v1:
+    scope: Namespaced
+    diagram_node_classname: diagrams.onprem.queue.Kafka
+    edges: |
+      cluster = query_path(resource, "metadata.labels", {})["strimzi.io/cluster"]
+      edges.add_edge_to("metadata.labels", cluster, get_namespace(resource), "Kafka",
+                        "kafka.strimzi.io/v1", "REFERENCE")
+
+  KafkaConnect/kafka.strimzi.io/v1:
+    scope: Namespaced
+    diagram_node_classname: diagrams.onprem.queue.Kafka
+    edges: |
+      cluster = resource["spec"]["bootstrapServers"].split("-kafka-bootstrap")[0]
+      edges.add_edge_to("spec.bootstrapServers", cluster, get_namespace(resource), "Kafka",
+                        "kafka.strimzi.io/v1", "REFERENCE")
+
+  KafkaConnector/kafka.strimzi.io/v1:
+    scope: Namespaced
+    diagram_node_classname: diagrams.onprem.queue.Kafka
+    edges: |
+      cluster = query_path(resource, "metadata.labels", {})["strimzi.io/cluster"]
+      edges.add_edge_to("metadata.labels", cluster, get_namespace(resource), "KafkaConnect",
+                        "kafka.strimzi.io/v1", "REFERENCE")
+      config = resource["spec"]["config"]
+      tables = config.get("table.include.list", "")
+      topics = config.get("topics", "").split(",")
+      for table in tables.split(",") if tables else []:
+        topics.append(config["topic.prefix"] + "." + table)
+      for rid, other in resources.items():
+        if other.get("kind") == "KafkaTopic" and query_path(other, "spec.topicName") in topics:
+          edges.add_edge("spec.config", [edges.rid, rid, "COMMUNICATION"])
+
+  KafkaTopic/kafka.strimzi.io/v1:
+    scope: Namespaced
+    diagram_node_classname: diagrams.onprem.queue.Kafka
+    edges: |
+      cluster = query_path(resource, "metadata.labels", {})["strimzi.io/cluster"]
+      edges.add_edge_to("metadata.labels", cluster, get_namespace(resource), "Kafka",
+                        "kafka.strimzi.io/v1", "MEMBER")
+
+  FlinkDeployment/flink.apache.org/v1beta1:
+    scope: Namespaced
+    diagram_node_classname: diagrams.onprem.analytics.Flink
+
+  ScaledObject/keda.sh/v1alpha1:
+    scope: Namespaced
+    edges: |
+      target = resource["spec"]["scaleTargetRef"]
+      if target.get("kind", "Deployment") == "Deployment":
+        edges.add_edge_to("spec.scaleTargetRef", target["name"], get_namespace(resource),
+                          "Deployment", "apps/v1", "REFERENCE")
+
+  # Drawn in the direction of traffic (gateway to route to service), not of the YAML reference.
+  HTTPRoute/gateway.networking.k8s.io/v1:
+    edges: |
+      for parent in query_path(resource, "spec.parentRefs", []):
+        namespace = parent.get("namespace", get_namespace(resource))
+        gateway = f"{parent['name']}/{namespace}/Gateway/gateway.networking.k8s.io/v1"
+        edges.add_edge("spec.parentRefs", [gateway, edges.rid, "REFERENCE"])
+      for rule in query_path(resource, "spec.rules", []):
+        for backend in rule.get("backendRefs", []):
+          edges.add_service("spec.rules", name=backend["name"])

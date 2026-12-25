@@ -13,8 +13,8 @@ spec:
   rules:
     - {}
 ---
-# MLflow, Jaeger and the Credit API have no login: only private networks reach
-# them. Add your office or VPN CIDR here to open them further.
+# MLflow, Jaeger and the Credit API have no login, and credit reviews hold applicant
+# data: only private networks reach them. Add your office or VPN CIDR here to open them further.
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata:
@@ -32,7 +32,16 @@ spec:
             notIpBlocks: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16]
       to:
         - operation:
-            hosts: [mlflow.ducdh.com, jaeger.ducdh.com, credit-api.ducdh.com]
+            # A Host header may carry the port, so each host is listed in both forms.
+            hosts:
+              - mlflow.ducdh.com
+              - mlflow.ducdh.com:*
+              - jaeger.ducdh.com
+              - jaeger.ducdh.com:*
+              - credit-api.ducdh.com
+              - credit-api.ducdh.com:*
+              - reviews.ducdh.com
+              - reviews.ducdh.com:*
 ---
 # Upstream's istio-system NetworkPolicies do not admit the platform gateway.
 apiVersion: networking.k8s.io/v1
