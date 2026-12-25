@@ -19,7 +19,9 @@ providers:
     apiKeySecretKey: ""
     config:
       apiFormat: chatCompletions
-      baseUrl: http://credit-llm-predictor.credit-serving.svc.cluster.local/openai/v1
+      # The chart requires a default. It goes through agent-gateway like everything else and has no key, so it
+      # cannot reach the model: the agents use the ModelConfig in infra/kubernetes/agents.
+      baseUrl: http://agent-gateway.agent-gateway.svc.cluster.local:8080/v1
 
 config:
   telemetry:

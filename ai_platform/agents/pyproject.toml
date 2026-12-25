@@ -4,6 +4,9 @@ version = "1.0.0"
 description = "Read-only MCP tool servers and policy retrieval for the credit agents"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "confluent-kafka>=2.11",
+    "fastapi==0.168.4",
+    "fastavro>=1.11",
     "httpx>=0.28",
     "mcp>=2.4,<3",
     "opentelemetry-api==1.46.2",
@@ -17,7 +20,13 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["pytest>=9", "pyyaml>=6", "ruff>=0.14", "jsonschema>=4.23"]
+dev = [
+    "pytest>=9",
+    "pyyaml>=6",
+    "ruff>=0.14",
+    "jsonschema>=4.23",
+    "a2a-sdk[http-server]>=1.0",
+]
 
 [tool.uv]
 package = false

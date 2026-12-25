@@ -1,31 +1,49 @@
+# Each specialist reaches its tools through the gateway with its own key, which decides what it may call.
+# Secrets gateway-key-<agent> hold `authorization` ("Bearer <key>").
 apiVersion: api.kagent.dev/v1alpha3
 kind: RemoteMCPServer
 metadata:
-  name: credit-mcp
+  name: risk-analyst-tools
 spec:
-  description: Served features, model scores and credit-policy retrieval.
+  description: Served features and model scores, as risk-analyst.
   protocol: STREAMABLE_HTTP
-  url: http://credit-mcp.credit-agents.svc.cluster.local:8080/mcp
+  url: http://agent-gateway-risk.agent-gateway.svc.cluster.local:8080/mcp/credit
   timeout: 30s
   headersFrom:
     - name: Authorization
       valueFrom:
         type: Secret
-        name: credit-mcp-auth
+        name: gateway-key-risk-analyst
         key: authorization
 ---
 apiVersion: api.kagent.dev/v1alpha3
 kind: RemoteMCPServer
 metadata:
-  name: insights-mcp
+  name: policy-specialist-tools
 spec:
-  description: Model drift reports and published business metrics.
+  description: Credit-policy retrieval, as policy-specialist.
   protocol: STREAMABLE_HTTP
-  url: http://insights-mcp.credit-agents.svc.cluster.local:8080/mcp
+  url: http://agent-gateway-policy.agent-gateway.svc.cluster.local:8080/mcp/credit
   timeout: 30s
   headersFrom:
     - name: Authorization
       valueFrom:
         type: Secret
-        name: insights-mcp-auth
+        name: gateway-key-policy-specialist
+        key: authorization
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: RemoteMCPServer
+metadata:
+  name: monitoring-specialist-tools
+spec:
+  description: Drift reports and metrics, as monitoring-specialist.
+  protocol: STREAMABLE_HTTP
+  url: http://agent-gateway-monitoring.agent-gateway.svc.cluster.local:8080/mcp/insights
+  timeout: 30s
+  headersFrom:
+    - name: Authorization
+      valueFrom:
+        type: Secret
+        name: gateway-key-monitoring-specialist
         key: authorization

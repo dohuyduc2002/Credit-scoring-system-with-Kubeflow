@@ -18,6 +18,21 @@ OBJECTS = [
 CONFIG_MAPS = {generator["name"]: generator for generator in KUSTOMIZATION["configMapGenerator"]}
 PROMPTS = {Path(path).name: (BASE / path).read_text() for path in CONFIG_MAPS["credit-prompts"]["files"]}
 VALUES = yaml.safe_load((ROOT / "infra/helm/kagent/kagent-values.yaml").read_text())
+GATEWAY_DIR = ROOT / "infra/kubernetes/agent-gateway"
+GATEWAY = yaml.safe_load((GATEWAY_DIR / "config.yaml").read_text().replace("${GATEWAY_PORT}", "8080"))
+GATEWAY_OBJECTS = [
+    doc
+    for name in yaml.safe_load((GATEWAY_DIR / "kustomization.yaml").read_text())["resources"]
+    for doc in yaml.safe_load_all((GATEWAY_DIR / name).read_text())
+    if doc
+]
+GATEWAY_SERVICES = {o["metadata"]["name"] for o in GATEWAY_OBJECTS if o["kind"] == "Service"}
+# RemoteMCPServer name to the MCP server it reaches through the gateway.
+BEHIND = {
+    "risk-analyst-tools": "credit-mcp",
+    "policy-specialist-tools": "credit-mcp",
+    "monitoring-specialist-tools": "insights-mcp",
+}
 
 
 def of_kind(kind: str) -> dict[str, dict]:
@@ -36,16 +51,29 @@ def mcp_bindings(template: str) -> dict[str, set[str]]:
 
 
 def test_each_specialist_is_limited_to_its_tools():
-    assert mcp_bindings("risk-analyst") == {"credit-mcp": {"feature_lookup", "credit_scoring"}}
-    assert mcp_bindings("policy-specialist") == {"credit-mcp": {"knowledge_search", "chunk_lookup"}}
-    assert mcp_bindings("monitoring-specialist") == {"insights-mcp": {"drift_detection", "metric_lookup"}}
+    assert mcp_bindings("risk-analyst") == {"risk-analyst-tools": {"feature_lookup", "credit_scoring"}}
+    assert mcp_bindings("policy-specialist") == {
+        "policy-specialist-tools": {"knowledge_search", "chunk_lookup"}
+    }
+    assert mcp_bindings("monitoring-specialist") == {
+        "monitoring-specialist-tools": {"drift_detection", "metric_lookup"}
+    }
     assert mcp_bindings("credit-coordinator") == {}
 
 
-def test_allowlists_cover_exactly_the_served_tools(servers):
+def test_template_allowlists_match_the_gateway_rules_and_the_served_tools(servers):
+    rules = {}
+    for route in GATEWAY["binds"][0]["listeners"][0]["routes"]:
+        for rule in route["policies"].get("mcpAuthorization", {}).get("rules", []):
+            agent = re.search(r'apiKey\.agent == "([^"]+)"', rule)[1]
+            rules[agent] = set(re.findall(r'"([a-z_]+)"', rule.split(" in ")[1]))
+    offered = {name: set() for name in servers}
+    for template in ("risk-analyst", "policy-specialist", "monitoring-specialist"):
+        [(remote, tools)] = mcp_bindings(template).items()
+        assert rules[template] == tools
+        offered[BEHIND[remote]] |= tools
     for server, base_url in servers.items():
-        allowed = set().union(*(mcp_bindings(name).get(server, set()) for name in TEMPLATES))
-        assert allowed == tool_names(base_url)
+        assert offered[server] == tool_names(base_url)
 
 
 def test_references_resolve():
@@ -104,32 +132,46 @@ def test_output_schema_stays_within_the_portable_profile():
 
 
 @pytest.mark.parametrize("name", ["credit-mcp", "insights-mcp"])
-def test_server_workload_matches_its_registration(name):
-    remote = of_kind("RemoteMCPServer")[name]["spec"]
-    service = of_kind("Service")[name]["spec"]
+def test_server_workload(name):
     pod = of_kind("Deployment")[name]["spec"]["template"]["spec"]
     container = pod["containers"][0]
-    port = service["ports"][0]["port"]
-    assert remote["url"] == f"http://{name}.credit-agents.svc.cluster.local:{port}/mcp"
-    assert remote["protocol"] == "STREAMABLE_HTTP"
-    header = remote["headersFrom"][0]
-    assert header["name"] == "Authorization"
-    assert header["valueFrom"] == {"type": "Secret", "name": f"{name}-auth", "key": "authorization"}
     env = {item["name"]: item["valueFrom"]["secretKeyRef"] for item in container["env"]}
     assert env["MCP_AUTH_TOKEN"] == {"name": f"{name}-auth", "key": "token"}
     assert container["command"][-1] == f"ai_platform.agents.{name.replace('-', '_')}"
-    assert pod["securityContext"]["runAsNonRoot"]
-    assert container["securityContext"]["readOnlyRootFilesystem"]
-    assert container["resources"]["requests"] and container["resources"]["limits"]
-    assert container["readinessProbe"] and container["livenessProbe"]
-    for kind in ("ServiceAccount", "HorizontalPodAutoscaler", "PodDisruptionBudget", "ServiceMonitor"):
+    for kind in ("ServiceAccount", "ScaledObject", "PodDisruptionBudget", "ServiceMonitor"):
         assert name in of_kind(kind), kind
 
 
-def test_model_and_credential_grants_are_consistent():
+def test_every_workload_is_non_root_bounded_and_probed():
+    deployments = [o for o in [*OBJECTS, *GATEWAY_OBJECTS] if o["kind"] == "Deployment"]
+    assert len(deployments) == 5
+    for deployment in deployments:
+        pod = deployment["spec"]["template"]["spec"]
+        [container] = pod["containers"]
+        assert pod["securityContext"]["runAsNonRoot"]
+        assert container["securityContext"]["readOnlyRootFilesystem"]
+        assert container["resources"]["requests"] and container["resources"]["limits"]
+        assert container["readinessProbe"] and container["livenessProbe"]
+
+
+def test_model_and_tools_are_reached_only_through_the_gateway():
     model = of_kind("ModelConfig")["credit-llm"]["spec"]
-    assert model["openAI"]["baseUrl"] == VALUES["providers"]["openAI"]["config"]["baseUrl"]
-    assert "credit-serving.svc.cluster.local" in model["openAI"]["baseUrl"]
+    origins = [model["openAI"]["baseUrl"], VALUES["providers"]["openAI"]["config"]["baseUrl"]]
+    headers = {}
+    for name, remote in of_kind("RemoteMCPServer").items():
+        origins.append(remote["spec"]["url"])
+        headers[name] = remote["spec"]["headersFrom"][0]["valueFrom"]["name"]
+    hosts = [
+        re.fullmatch(r"http://([a-z-]+)\.agent-gateway\.svc\.cluster\.local:8080/.*", u) for u in origins
+    ]
+    assert all(hosts) and {match[1] for match in hosts} <= GATEWAY_SERVICES
+    # The egress gateway injects one credential per origin, so no two keys may share one.
+    assert len({match[1] for match in hosts[2:]} | {hosts[0][1]}) == len(hosts[2:]) + 1
+    assert headers == {name: f"gateway-key-{name.removesuffix('-tools')}" for name in BEHIND}
+    assert model["apiKeySecret"] == "gateway-key-coordinator"
+    policy = of_kind("NetworkPolicy")["mcp-servers"]["spec"]["ingress"][0]["from"]
+    allowed = [f["namespaceSelector"]["matchLabels"]["kubernetes.io/metadata.name"] for f in policy]
+    assert allowed == ["agent-gateway", "monitoring"]
     substrate = yaml.safe_load((ROOT / "infra/helm/kagent/substrate-values.yaml").read_text())
     assert substrate["credentialProvider"]["namespacePolicies"] == [
         {"atespace": "credit-agents", "allowedNamespaces": ["credit-agents"]}
@@ -138,5 +180,9 @@ def test_model_and_credential_grants_are_consistent():
 
 def test_no_secret_values_are_committed():
     assert not of_kind("Secret")
-    for literal in CONFIG_MAPS["credit-agents-env"]["literals"]:
-        assert not re.search(r"PASSWORD|TOKEN|KEY", literal.split("=")[0])
+    for name in ("credit-agents-env", "credit-review-env"):
+        for literal in CONFIG_MAPS[name]["literals"]:
+            assert not re.search(r"PASSWORD|TOKEN|KEY", literal.split("=")[0])
+    gateway = (GATEWAY_DIR / "config.yaml").read_text()
+    keys = re.findall(r"(?:- key|value): (\S+)", gateway)
+    assert keys and all(key.startswith("${") for key in keys)

@@ -1,0 +1,13 @@
+# Grafana loads ConfigMaps with this label from its own namespace.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: monitoring
+configMapGenerator:
+  - name: credit-agents-dashboard
+    files:
+      - credit-agents.json
+    options:
+      labels:
+        grafana_dashboard: "1"
+generatorOptions:
+  disableNameSuffixHash: true

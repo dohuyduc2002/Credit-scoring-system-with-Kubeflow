@@ -7,10 +7,11 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ai_platform.agents.credit_api import CreditApi
 from ai_platform.agents.db import Database
+from ai_platform.agents.rag.chunking import CHUNK_ID_PATTERN
 from ai_platform.agents.rag.embeddings import Embedder, EmbeddingError, embedder_from_env
 from ai_platform.agents.rag.store import CorpusUnavailable, PolicyChunk, check_corpus, get_chunk, search
 from ai_platform.agents.server import ToolFailure, add_tool, serve
-from ai_platform.agents.settings import require, warehouse_conninfo
+from ai_platform.agents.settings import app_db_conninfo, require
 
 # Attributes that must never be offered to the model as a reason for a decision.
 PROTECTED_FEATURES = frozenset({"code_gender", "name_family_status"})
@@ -18,7 +19,7 @@ PROTECTED_FEATURES = frozenset({"code_gender", "name_family_status"})
 SkIdCurr = Annotated[int, Field(strict=True, ge=1, le=2**63 - 1, description="Applicant application id")]
 Query = Annotated[str, Field(min_length=3, max_length=500, description="Question about credit policy")]
 TopK = Annotated[int, Field(strict=True, ge=1, le=10)]
-ChunkId = Annotated[str, Field(min_length=3, max_length=200, pattern=r"^[a-z0-9-]+#[a-z0-9-]+$")]
+ChunkId = Annotated[str, Field(min_length=3, max_length=200, pattern=CHUNK_ID_PATTERN)]
 
 
 class FeatureLookupResult(BaseModel):
@@ -26,6 +27,8 @@ class FeatureLookupResult(BaseModel):
     event_timestamp: str
     features: dict[str, float | int | str | None]
     withheld_features: list[str]
+    # Where the bureau features came from; "stream" means newer than the batch row.
+    bureau_source: Literal["batch", "stream"]
 
 
 class ScoreResult(BaseModel):
@@ -62,6 +65,7 @@ def build_server(database: Database, api: CreditApi, embedder: Embedder, min_sim
                 sk_id_curr=sk_id_curr,
                 event_timestamp=body.get("event_timestamp"),
                 features=visible,
+                bureau_source=body.get("bureau_source"),
                 withheld_features=sorted(PROTECTED_FEATURES & features.keys()),
             )
         except ValidationError as error:
@@ -118,7 +122,7 @@ def build_server(database: Database, api: CreditApi, embedder: Embedder, min_sim
 
 
 def main() -> None:
-    database = Database(warehouse_conninfo(read_only=True))
+    database = Database(app_db_conninfo(read_only=True))
     embedder = embedder_from_env()
 
     def ready() -> None:

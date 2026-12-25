@@ -16,7 +16,7 @@ spec:
   tools:
     - mcp:
         server:
-          name: credit-mcp
+          name: risk-analyst-tools
         tools: [feature_lookup, credit_scoring]
 ---
 apiVersion: api.kagent.dev/v1alpha3
@@ -37,7 +37,7 @@ spec:
   tools:
     - mcp:
         server:
-          name: credit-mcp
+          name: policy-specialist-tools
         tools: [knowledge_search, chunk_lookup]
 ---
 apiVersion: api.kagent.dev/v1alpha3
@@ -58,7 +58,7 @@ spec:
   tools:
     - mcp:
         server:
-          name: insights-mcp
+          name: monitoring-specialist-tools
         tools: [drift_detection, metric_lookup]
 ---
 apiVersion: api.kagent.dev/v1alpha3

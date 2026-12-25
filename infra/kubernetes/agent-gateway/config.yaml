@@ -1,0 +1,132 @@
+# agentgateway standalone configuration: the only path from agents to the model and the MCP tools.
+# Upstreams and keys come from the environment, so tests run this exact file against local servers.
+# Every caller has its own key; the metadata name drives the allow-lists, limits, logs and metrics.
+config:
+  adminAddr: 127.0.0.1:${ADMIN_PORT}
+  # SESSION_KEY must be set: without it the gateway generates one and writes it into this file.
+  enableIpv6: false
+  statsAddr: 0.0.0.0:${STATS_PORT}
+  readinessAddr: 0.0.0.0:${READINESS_PORT}
+  logging:
+    format: json
+  metrics:
+    fields:
+      add:
+        agent: apiKey.agent
+
+frontendPolicies:
+  http:
+    maxBufferSize: 262144
+  tracing:
+    host: ${OTLP_HOST}
+    protocol: grpc
+    randomSampling: true
+  accessLog:
+    add:
+      agent: apiKey.agent
+
+binds:
+  - port: ${GATEWAY_PORT}
+    listeners:
+      - routes:
+          - name: llm
+            matches:
+              - path:
+                  pathPrefix: /v1/
+            policies:
+              apiKey: &callers
+                mode: strict
+                keys:
+                  - key: ${AGW_KEY_COORDINATOR}
+                    metadata: {agent: credit-coordinator}
+                  - key: ${AGW_KEY_RISK_ANALYST}
+                    metadata: {agent: risk-analyst}
+                  - key: ${AGW_KEY_POLICY_SPECIALIST}
+                    metadata: {agent: policy-specialist}
+                  - key: ${AGW_KEY_MONITORING_SPECIALIST}
+                    metadata: {agent: monitoring-specialist}
+                  - key: ${AGW_KEY_REVIEW_SERVICE}
+                    metadata: {agent: review-service}
+              # Specialists run inside the coordinator's actor, so one model credential serves them all.
+              authorization:
+                rules:
+                  - 'apiKey.agent == "credit-coordinator"'
+              localRateLimit:
+                - {type: requests, maxTokens: 120, tokensPerFill: 120, fillInterval: 60s, key: apiKey.agent}
+                - {type: tokens, maxTokens: 200000, tokensPerFill: 200000, fillInterval: 60s, key: apiKey.agent}
+              timeout:
+                requestTimeout: ${LLM_TIMEOUT}
+              retry:
+                attempts: 2
+                backoff: 500ms
+                codes: [502, 503]
+            backends:
+              - ai:
+                  name: credit-llm
+                  provider:
+                    openAI: {}
+                  hostOverride: ${LLM_HOST}
+                  pathPrefix: /openai/v1
+                  policies:
+                    ai:
+                      # A caller cannot ask for more output than this, whatever it sends.
+                      overrides:
+                        max_tokens: 1024
+
+          - name: credit-mcp
+            matches:
+              - path:
+                  pathPrefix: /mcp/credit
+            policies:
+              apiKey: *callers
+              mcpAuthorization:
+                rules:
+                  - 'apiKey.agent == "risk-analyst" && mcp.tool.name in ["feature_lookup", "credit_scoring"]'
+                  - 'apiKey.agent == "policy-specialist" && mcp.tool.name in ["knowledge_search", "chunk_lookup"]'
+                  # The review service re-reads evidence itself instead of trusting model text.
+                  - >-
+                    apiKey.agent == "review-service" &&
+                    mcp.tool.name in ["feature_lookup", "credit_scoring", "knowledge_search", "chunk_lookup"]
+              localRateLimit: &toolRate
+                - {type: requests, maxTokens: 300, tokensPerFill: 300, fillInterval: 60s, key: apiKey.agent}
+              timeout: &toolTimeout
+                requestTimeout: ${MCP_TIMEOUT}
+              retry: &toolRetry
+                attempts: 2
+                backoff: 250ms
+                codes: [502, 503, 504]
+            backends:
+              - mcp:
+                  statefulMode: stateless
+                  targets:
+                    - name: credit
+                      mcp:
+                        host: ${CREDIT_MCP_URL}
+                      policies:
+                        backendAuth:
+                          key:
+                            value: ${CREDIT_MCP_TOKEN}
+
+          - name: insights-mcp
+            matches:
+              - path:
+                  pathPrefix: /mcp/insights
+            policies:
+              apiKey: *callers
+              mcpAuthorization:
+                rules:
+                  - 'apiKey.agent == "monitoring-specialist" && mcp.tool.name in ["drift_detection", "metric_lookup"]'
+              localRateLimit: *toolRate
+              timeout: *toolTimeout
+              retry: *toolRetry
+            backends:
+              - mcp:
+                  statefulMode: stateless
+                  targets:
+                    - name: insights
+                      mcp:
+                        host: ${INSIGHTS_MCP_URL}
+                      policies:
+                        backendAuth:
+                          key:
+                            value: ${INSIGHTS_MCP_TOKEN}

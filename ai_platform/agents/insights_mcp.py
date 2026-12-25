@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ai_platform.agents.db import Database
 from ai_platform.agents.server import ToolFailure, add_tool, serve
-from ai_platform.agents.settings import warehouse_conninfo
+from ai_platform.agents.settings import app_db_conninfo
 
 ModelVersion = Annotated[str, Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._-]+$")]
 Name = Annotated[str, Field(min_length=1, max_length=100, pattern=r"^[a-z0-9_]+$")]
@@ -35,7 +35,7 @@ order by psi desc nulls last, feature
 
 METRIC_ROWS = """
 select metric_date, dimension_name, dimension_value, metric_value
-from gold.metric_daily
+from serving.metric_daily
 where metric_name = %(metric)s
   and (%(dimension)s::text is null or dimension_name = %(dimension)s)
   and (%(start)s::date is null or metric_date >= %(start)s)
@@ -108,7 +108,9 @@ def build_server(database: Database) -> MCPServer:
         with database.connection() as conn:
             rows = conn.execute(METRIC_ROWS, params).fetchall()
             if not rows:
-                known = conn.execute("select distinct metric_name from gold.metric_daily order by 1 limit 50")
+                known = conn.execute(
+                    "select distinct metric_name from serving.metric_daily order by 1 limit 50"
+                )
                 names = [row["metric_name"] for row in known.fetchall()]
                 if metric_name not in names:
                     raise ToolFailure("not_found", f"unknown metric; published metrics: {', '.join(names)}")
@@ -132,7 +134,7 @@ def build_server(database: Database) -> MCPServer:
 
 
 def main() -> None:
-    database = Database(warehouse_conninfo(read_only=True))
+    database = Database(app_db_conninfo(read_only=True))
     serve(build_server(database), database.ping)
 
 

@@ -11,7 +11,7 @@ from ai_platform.agents.credit_mcp import FeatureLookupResult, ScoreResult
 from ai_platform.agents.db import Database
 from ai_platform.agents.insights_mcp import build_server
 from ai_platform.agents.server import build_app
-from ai_platform.agents.settings import ConfigError, warehouse_conninfo
+from ai_platform.agents.settings import ConfigError, app_db_conninfo
 from conftest import SPANS, TOKEN
 from mcp_client import call, error_of, session, tool_names
 
@@ -90,7 +90,7 @@ def test_probes_and_metrics_need_no_token(servers):
     assert "mcp_tool_duration_seconds_bucket" in metrics
 
 
-def test_readiness_fails_without_the_warehouse(run_server):
+def test_readiness_fails_without_the_database(run_server):
     database = Database("host=127.0.0.1 port=1 user=nobody dbname=none connect_timeout=1")
     base = run_server(build_app(build_server(database), TOKEN, database.ping))
     assert httpx.get(f"{base}/healthz").status_code == 200
@@ -199,12 +199,12 @@ def test_tool_calls_are_traced(servers):
     assert upstream.context.trace_id == tool.context.trace_id
 
 
-def test_warehouse_conninfo_is_read_only_with_a_timeout(monkeypatch):
-    monkeypatch.setenv("WAREHOUSE_HOST", "h")
-    monkeypatch.setenv("WAREHOUSE_USER", "u")
-    conninfo = warehouse_conninfo(read_only=True)
+def test_app_db_conninfo_is_read_only_with_a_timeout(monkeypatch):
+    monkeypatch.setenv("APP_DB_HOST", "h")
+    monkeypatch.setenv("APP_DB_USER", "u")
+    conninfo = app_db_conninfo(read_only=True)
     assert "default_transaction_read_only=on" in conninfo and "statement_timeout=5000" in conninfo
-    assert "read_only" not in warehouse_conninfo(read_only=False)
+    assert "read_only" not in app_db_conninfo(read_only=False)
 
 
 def test_result_models_match_the_credit_api_schemas():

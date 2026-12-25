@@ -1,0 +1,18 @@
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: kagent-default-workers
+spec:
+  scaleTargetRef:
+    apiVersion: ate.dev/v1
+    kind: WorkerPool
+    name: kagent-default
+  minReplicaCount: 2
+  maxReplicaCount: 6
+  triggers:
+    # Model calls in flight: each belongs to an agent session that holds a worker.
+    - type: prometheus
+      metadata:
+        serverAddress: http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090
+        query: sum(agentgateway_requests_active{backend=~".*/llm/.*"})
+        threshold: "1"

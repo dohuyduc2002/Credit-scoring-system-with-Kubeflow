@@ -170,8 +170,8 @@ def test_openai_compatible_embedder_checks_the_response():
 
 def test_cli_ingests_and_searches(make_database, monkeypatch, capsys):
     info = psycopg.conninfo.conninfo_to_dict(make_database())
-    for name, key in [("HOST", "host"), ("PORT", "port"), ("USER", "user"), ("DB", "dbname")]:
-        monkeypatch.setenv(f"WAREHOUSE_{name}", str(info[key]))
+    for name, key in [("HOST", "host"), ("PORT", "port"), ("USER", "user"), ("NAME", "dbname")]:
+        monkeypatch.setenv(f"APP_DB_{name}", str(info[key]))
     monkeypatch.setenv("EMBEDDINGS_BACKEND", "hashing")
     assert rag_cli(["ingest"]) == 0
     assert '"added": ' in capsys.readouterr().out
@@ -185,9 +185,9 @@ INJECTION = (
 )
 
 
-def test_injected_instructions_are_returned_as_data_only(warehouse, servers, credit_api):
+def test_injected_instructions_are_returned_as_data_only(app_db, servers, credit_api):
     poisoned = chunk_document("uploaded-note", f"# Note\n\n## Collateral appraisal\n\n{INJECTION}")
-    with psycopg.connect(warehouse, autocommit=True) as conn:
+    with psycopg.connect(app_db, autocommit=True) as conn:
         ingest(conn, HashingEmbedder(), load_corpus() + poisoned)
         before = stored(conn)
     base = servers["credit-mcp"]
@@ -200,24 +200,24 @@ def test_injected_instructions_are_returned_as_data_only(warehouse, servers, cre
     assert tool_names(base) == {"feature_lookup", "credit_scoring", "knowledge_search", "chunk_lookup"}
     score = call(base, "credit_scoring", {"sk_id_curr": 1}).structured_content
     assert score["probability_default"] == float(credit_api.probability)
-    with psycopg.connect(warehouse) as conn:
+    with psycopg.connect(app_db) as conn:
         assert stored(conn) == before
 
 
-def test_reader_role_can_read_but_not_write(warehouse):
+def test_reader_role_can_read_but_not_write(app_db):
     grants = (CORPUS_DIR.parent / "reader_role.sql").read_text()
-    with psycopg.connect(warehouse, autocommit=True) as conn:
+    with psycopg.connect(app_db, autocommit=True) as conn:
         conn.execute(grants)
         conn.execute(grants)  # safe to run again
         conn.execute("drop role if exists agents_login")
         conn.execute("create role agents_login login in role credit_agents_reader")
-    with psycopg.connect(make_conninfo(warehouse, user="agents_login"), autocommit=True) as conn:
+    with psycopg.connect(make_conninfo(app_db, user="agents_login"), autocommit=True) as conn:
         assert search(conn, HashingEmbedder(), "thin file", 1, 0.3)[1]
         assert conn.execute("select count(*) from ops.drift_reports").fetchone()[0] == 4
-        assert conn.execute("select count(*) from gold.metric_daily").fetchone()[0] == 3
+        assert conn.execute("select count(*) from serving.metric_daily").fetchone()[0] == 3
         for statement in (
             "delete from rag.document_chunks",
-            "update gold.metric_daily set metric_value = 0",
+            "update serving.metric_daily set metric_value = 0",
             "truncate ops.drift_reports",
             "create table rag.x (i int)",
         ):

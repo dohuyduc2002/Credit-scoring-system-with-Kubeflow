@@ -1,6 +1,6 @@
 # Secrets created outside git:
-#   credit-mcp-auth: token (shared secret) and authorization ("Bearer <token>", sent by kagent)
-#   credit-agents-warehouse: WAREHOUSE_USER, WAREHOUSE_PASSWORD (a login granted credit_agents_reader)
+#   credit-mcp-auth: token (shared with agent-gateway only)
+#   credit-agents-app-db: APP_DB_USER, APP_DB_PASSWORD (a login granted credit_agents_reader)
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -43,7 +43,7 @@ spec:
             - configMapRef:
                 name: credit-agents-env
             - secretRef:
-                name: credit-agents-warehouse
+                name: credit-agents-app-db
           env:
             - name: MCP_AUTH_TOKEN
               valueFrom:
@@ -95,24 +95,26 @@ spec:
       port: 8080
       targetPort: http
 ---
-apiVersion: autoscaling/v2
-kind: HorizontalPodAutoscaler
+# By load: tool calls per second per replica, with CPU as a floor when Prometheus is unavailable.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
 metadata:
   name: credit-mcp
 spec:
   scaleTargetRef:
-    apiVersion: apps/v1
-    kind: Deployment
     name: credit-mcp
-  minReplicas: 2
-  maxReplicas: 4
-  metrics:
-    - type: Resource
-      resource:
-        name: cpu
-        target:
-          type: Utilization
-          averageUtilization: 70
+  minReplicaCount: 2
+  maxReplicaCount: 4
+  triggers:
+    - type: prometheus
+      metadata:
+        serverAddress: http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090
+        query: sum(rate(mcp_tool_calls_total{server="credit-mcp"}[2m]))
+        threshold: "20"
+    - type: cpu
+      metricType: Utilization
+      metadata:
+        value: "70"
 ---
 apiVersion: policy/v1
 kind: PodDisruptionBudget

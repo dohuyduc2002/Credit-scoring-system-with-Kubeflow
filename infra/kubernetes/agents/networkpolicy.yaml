@@ -9,15 +9,11 @@ spec:
       app.kubernetes.io/part-of: credit-agents
   policyTypes: ["Ingress", "Egress"]
   ingress:
-    # Agent traffic leaves the sandbox through the Substrate egress gateway; the kagent controller
-    # discovers tools; Prometheus scrapes /metrics.
+    # Only agent-gateway may call the tools; Prometheus scrapes /metrics.
     - from:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: ate-system
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: kagent
+              kubernetes.io/metadata.name: agent-gateway
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: monitoring

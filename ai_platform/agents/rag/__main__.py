@@ -11,7 +11,7 @@ import psycopg
 from ai_platform.agents.rag.chunking import CORPUS_DIR, load_corpus
 from ai_platform.agents.rag.embeddings import EmbeddingError, embedder_from_env
 from ai_platform.agents.rag.store import CorpusUnavailable, ingest, search
-from ai_platform.agents.settings import ConfigError, warehouse_conninfo
+from ai_platform.agents.settings import ConfigError, app_db_conninfo
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -28,7 +28,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         embedder = embedder_from_env()
         read_only = args.command == "search"
-        with psycopg.connect(warehouse_conninfo(read_only=read_only), autocommit=True) as conn:
+        with psycopg.connect(app_db_conninfo(read_only=read_only), autocommit=True) as conn:
             if args.command == "ingest":
                 report = ingest(conn, embedder, load_corpus(args.corpus), reembed=args.reembed)
                 print(json.dumps(asdict(report)))

@@ -1,0 +1,240 @@
+# Analyst API and risk-alert worker around the credit-coordinator agent. Secrets created outside git:
+#   credit-review-app-db: APP_DB_USER, APP_DB_PASSWORD (a login granted credit_agents_reviewer)
+#   credit-review-auth: REVIEW_ANALYST_TOKENS, a JSON object of analyst name to token
+#   gateway-key-review-service: apiKey
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: credit-review
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: credit-review-api
+  labels: &api
+    app.kubernetes.io/name: credit-review-api
+    app.kubernetes.io/part-of: credit-review
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app.kubernetes.io/name: credit-review-api}
+  template:
+    metadata:
+      labels: *api
+    spec:
+      serviceAccountName: credit-review
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: api
+          image: credit-agents
+          command: ["python", "-m", "ai_platform.agents.review.api"]
+          ports:
+            - {name: http, containerPort: 8080}
+          envFrom:
+            - configMapRef: {name: credit-agents-env}
+            - configMapRef: {name: credit-review-env}
+            - secretRef: {name: credit-review-app-db}
+          env:
+            - name: GATEWAY_API_KEY
+              valueFrom:
+                secretKeyRef: {name: gateway-key-review-service, key: apiKey}
+            - name: REVIEW_ANALYST_TOKENS
+              valueFrom:
+                secretKeyRef: {name: credit-review-auth, key: REVIEW_ANALYST_TOKENS}
+          resources:
+            requests: {cpu: 100m, memory: 192Mi}
+            limits: {cpu: "1", memory: 512Mi}
+          readinessProbe:
+            httpGet: {path: /readyz, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 8
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 20
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: prompts, mountPath: /etc/credit-prompts, readOnly: true}
+      volumes:
+        - name: prompts
+          configMap: {name: credit-prompts}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: credit-review-api
+  labels: {app.kubernetes.io/name: credit-review-api}
+spec:
+  selector: {app.kubernetes.io/name: credit-review-api}
+  ports:
+    - {name: http, port: 8080, targetPort: http}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: credit-review-worker
+  labels: &worker
+    app.kubernetes.io/name: credit-review-worker
+    app.kubernetes.io/part-of: credit-review
+spec:
+  selector:
+    matchLabels: {app.kubernetes.io/name: credit-review-worker}
+  template:
+    metadata:
+      labels: *worker
+    spec:
+      serviceAccountName: credit-review
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      # A review in progress is finished or redelivered; nothing is committed before it is stored.
+      terminationGracePeriodSeconds: 300
+      containers:
+        - name: worker
+          image: credit-agents
+          command: ["python", "-m", "ai_platform.agents.review.worker"]
+          ports:
+            - {name: http, containerPort: 8080}
+          envFrom:
+            - configMapRef: {name: credit-agents-env}
+            - configMapRef: {name: credit-review-env}
+            - secretRef: {name: credit-review-app-db}
+          env:
+            - name: GATEWAY_API_KEY
+              valueFrom:
+                secretKeyRef: {name: gateway-key-review-service, key: apiKey}
+          resources:
+            requests: {cpu: 100m, memory: 192Mi}
+            limits: {cpu: "1", memory: 512Mi}
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 20
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 30
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: prompts, mountPath: /etc/credit-prompts, readOnly: true}
+      volumes:
+        - name: prompts
+          configMap: {name: credit-prompts}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: credit-review-worker
+  labels: {app.kubernetes.io/name: credit-review-worker}
+spec:
+  clusterIP: None
+  selector: {app.kubernetes.io/name: credit-review-worker}
+  ports:
+    - {name: http, port: 8080, targetPort: http}
+---
+# One replica per partition is the useful maximum.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: credit-review-worker
+spec:
+  scaleTargetRef:
+    name: credit-review-worker
+  minReplicaCount: 1
+  maxReplicaCount: 3
+  triggers:
+    - type: kafka
+      metadata:
+        bootstrapServers: credit-kafka-kafka-bootstrap.kafka.svc.cluster.local:9092
+        consumerGroup: credit-review-worker
+        topic: credit.risk-alerts
+        lagThreshold: "5"
+        offsetResetPolicy: earliest
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: credit-review-api
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: credit-review-api}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: credit-review-worker
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: credit-review-worker}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: credit-review
+spec:
+  selector:
+    matchExpressions:
+      - {key: app.kubernetes.io/name, operator: In, values: [credit-review-api, credit-review-worker]}
+  endpoints:
+    - {port: http, path: /metrics, interval: 30s}
+---
+# Analysts reach the API through the platform gateway (kubectl port-forward or ingress in istio-system).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: credit-review
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/part-of: credit-review}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: istio-system}
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: monitoring}
+      ports:
+        - {protocol: TCP, port: 8080}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: data-platform}
+      ports:
+        - {protocol: TCP, port: 5432}
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kafka}
+      ports:
+        - {protocol: TCP, port: 9092}
+        - {protocol: TCP, port: 8081}
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: agent-gateway}
+      ports:
+        - {protocol: TCP, port: 8080}
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kagent}
+      ports:
+        - {protocol: TCP, port: 8083}

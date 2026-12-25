@@ -1,0 +1,22 @@
+# Local rate limits are counted per replica, so the effective limit grows with the replica count.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: agent-gateway
+spec:
+  scaleTargetRef: {name: agent-gateway}
+  minReplicaCount: 2
+  maxReplicaCount: 4
+  triggers:
+    - type: cpu
+      metricType: Utilization
+      metadata: {value: "70"}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: agent-gateway
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: agent-gateway}

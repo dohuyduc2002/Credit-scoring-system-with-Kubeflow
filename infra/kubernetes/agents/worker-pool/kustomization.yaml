@@ -1,0 +1,7 @@
+# Scales the Substrate workers that run agent sandboxes. The pool itself is created by the kagent chart
+# (infra/helm/kagent), whose replica count applies again after a helm upgrade until KEDA corrects it.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: kagent
+resources:
+  - scaledobject.yaml

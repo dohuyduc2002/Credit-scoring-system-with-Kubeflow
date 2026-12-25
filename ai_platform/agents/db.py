@@ -1,4 +1,4 @@
-"""Pooled read-only access to the warehouse for the tool servers."""
+"""Pooled read-only access to the application database for the tool servers."""
 
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -26,10 +26,10 @@ class Database:
     def connection(self) -> Iterator[psycopg.Connection]:
         """A read-only connection; database failures surface as a ToolFailure without details."""
         try:
-            with tracer.start_as_current_span("warehouse.query"), self.pool.connection() as conn:
+            with tracer.start_as_current_span("app_db.query"), self.pool.connection() as conn:
                 yield conn
         except (psycopg.Error, PoolTimeout) as error:
-            raise ToolFailure("database_unavailable", "the warehouse query failed") from error
+            raise ToolFailure("database_unavailable", "the database query failed") from error
 
     def ping(self) -> None:
         with self.connection() as conn:

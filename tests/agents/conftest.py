@@ -8,13 +8,23 @@ import subprocess
 import tempfile
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import grpc
+import httpx
 import psycopg
 import pytest
 import uvicorn
+import yaml
 from opentelemetry import trace
+from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceResponse
+from opentelemetry.proto.collector.trace.v1.trace_service_pb2_grpc import (
+    TraceServiceServicer,
+    add_TraceServiceServicer_to_server,
+)
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
@@ -23,10 +33,17 @@ from psycopg.conninfo import make_conninfo
 from ai_platform.agents import credit_mcp, insights_mcp
 from ai_platform.agents.credit_api import CreditApi
 from ai_platform.agents.db import Database
+from ai_platform.agents.evals.scripted import ScriptedModel
 from ai_platform.agents.rag.chunking import load_corpus
 from ai_platform.agents.rag.embeddings import HashingEmbedder
 from ai_platform.agents.rag.store import ingest
+from ai_platform.agents.review.a2a import A2AClient
+from ai_platform.agents.review.config import prompt_revision
+from ai_platform.agents.review.evidence import EvidenceSource
+from ai_platform.agents.review.service import ReviewService
+from ai_platform.agents.review.store import ReviewStore
 from ai_platform.agents.server import build_app
+from fake_agent import PATH, Agent, agent_app
 
 TOKEN = "test-token-0123456789"
 
@@ -36,10 +53,9 @@ _provider.add_span_processor(SimpleSpanProcessor(SPANS))
 trace.set_tracer_provider(_provider)
 
 # Tables come from the ingestion DDL, so the tools are tested against the schema the platform creates.
-INGESTION_SQL = Path(__file__).resolve().parents[2] / "data_platform/ingestion/sql"
-WAREHOUSE_SQL = (
-    "create schema ops; create schema gold;"
-    + "".join((INGESTION_SQL / name).read_text() for name in ("003_ops.sql", "004_gold_metric_daily.sql"))
+INGESTION_SQL = Path(__file__).resolve().parents[2] / "data_platform/ingestion/sql/app_db"
+APP_DB_SQL = (
+    "".join(path.read_text() for path in sorted(INGESTION_SQL.glob("*.sql")))
     + """
 insert into ops.drift_reports (report_id, window_start, window_end, model_version, feature, psi, drifted,
     created_at)
@@ -47,7 +63,7 @@ select w.id, w.s, w.e, '3', f.feature, f.psi, f.psi >= 0.2, w.e
 from (values (gen_random_uuid(), timestamptz '2025-01-01', timestamptz '2025-02-01'),
              (gen_random_uuid(), timestamptz '2025-02-01', timestamptz '2025-03-01')) w(id, s, e),
      (values ('amt_credit', 0.05), ('ext_source_2', 0.31)) f(feature, psi);
-insert into gold.metric_daily values
+insert into serving.metric_daily values
     ('approval_rate', '2025-01-01', 'all', 'all', 0.71, now()),
     ('approval_rate', '2025-01-02', 'all', 'all', 0.73, now()),
     ('approval_rate', '2025-01-03', 'all', 'all', 0.69, now());
@@ -107,10 +123,10 @@ def make_database(postgres):
 
 
 @pytest.fixture
-def warehouse(make_database) -> str:
+def app_db(make_database) -> str:
     conninfo = make_database()
     with psycopg.connect(conninfo, autocommit=True) as conn:
-        conn.execute(WAREHOUSE_SQL)
+        conn.execute(APP_DB_SQL)
         ingest(conn, HashingEmbedder(), load_corpus())
     return conninfo
 
@@ -121,6 +137,9 @@ class FakeCreditApi:
     def __init__(self) -> None:
         self.probability = "0.1234567890123456789"
         self.status = 200
+        # Answers "batch" for this many lookups before switching to `bureau_source`.
+        self.bureau_source = "batch"
+        self.batch_lookups = 0
         self.requests: list[tuple[str, str, dict]] = []
         fake = self
 
@@ -141,7 +160,9 @@ class FakeCreditApi:
                     "sk_id_curr": sk_id,
                     "event_timestamp": "2025-01-05T00:00:00+00:00",
                     "features": features,
+                    "bureau_source": "batch" if fake.batch_lookups > 0 else fake.bureau_source,
                 }
+                fake.batch_lookups -= 1
                 self._reply(sk_id, json.dumps(body))
 
             def do_POST(self):
@@ -204,9 +225,9 @@ def run_server():
 
 
 @pytest.fixture
-def servers(warehouse, credit_api, run_server):
-    """Both MCP servers over HTTP, connected read-only to the test warehouse."""
-    database = Database(make_conninfo(warehouse, options="-c default_transaction_read_only=on"))
+def servers(app_db, credit_api, run_server):
+    """Both MCP servers over HTTP, connected read-only to the test database."""
+    database = Database(make_conninfo(app_db, options="-c default_transaction_read_only=on"))
     embedder = HashingEmbedder()
     credit = credit_mcp.build_server(database, CreditApi(credit_api.url), embedder, embedder.min_similarity)
     insights = insights_mcp.build_server(database)
@@ -215,3 +236,144 @@ def servers(warehouse, credit_api, run_server):
         "insights-mcp": run_server(build_app(insights, TOKEN, database.ping)),
     }
     database.close()
+
+
+PROMPTS = Path(__file__).resolve().parents[2] / "infra/kubernetes/agents/prompts"
+GATEWAY_CONFIG = Path(__file__).resolve().parents[2] / "infra/kubernetes/agent-gateway/config.yaml"
+CALLERS = ("COORDINATOR", "RISK_ANALYST", "POLICY_SPECIALIST", "MONITORING_SPECIALIST", "REVIEW_SERVICE")
+KEYS = {name: f"gateway-key-{name.lower()}-0123456789" for name in CALLERS}
+
+
+class Collector(TraceServiceServicer):
+    """OTLP/gRPC receiver that keeps the exported span names."""
+
+    def __init__(self) -> None:
+        self.spans: list[str] = []
+        self.server = grpc.server(ThreadPoolExecutor(max_workers=2))
+        add_TraceServiceServicer_to_server(self, self.server)
+        self.url = f"http://127.0.0.1:{self.server.add_insecure_port('127.0.0.1:0')}"
+        self.server.start()
+
+    def Export(self, request, context):
+        for resource in request.resource_spans:
+            for scope in resource.scope_spans:
+                self.spans += [span.name for span in scope.spans]
+        return ExportTraceServiceResponse()
+
+
+@dataclass
+class Gateway:
+    url: str
+    stats_url: str
+    keys: dict[str, str]
+    collector: Collector
+    log: Path
+
+    def mcp(self, route: str) -> str:
+        return f"{self.url}/mcp/{route}"
+
+
+@pytest.fixture
+def model():
+    scripted = ScriptedModel()
+    yield scripted
+    scripted.close()
+
+
+@pytest.fixture
+def start_gateway(servers, model, tmp_path):
+    """Run the released agentgateway binary with the deployed configuration.
+
+    `edit` changes the parsed configuration (to shrink limits); `env` overrides upstreams and timeouts.
+    """
+    binary = os.environ.get("AGENTGATEWAY_BIN") or shutil.which("agentgateway")
+    if not binary:
+        pytest.fail(
+            "set AGENTGATEWAY_BIN to the agentgateway 1.8.1 release binary (see tests/agents/README.md)"
+        )
+    started: list[tuple[subprocess.Popen, Collector]] = []
+
+    def start(edit=None, **env) -> Gateway:
+        path = GATEWAY_CONFIG
+        if edit:
+            config = yaml.safe_load(path.read_text())
+            edit(config)
+            path = tmp_path / "gateway.yaml"
+            path.write_text(yaml.safe_dump(config, sort_keys=False))
+        collector = Collector()
+        port, stats, readiness, admin = (free_port() for _ in range(4))
+        environment = {
+            "PATH": os.environ["PATH"],
+            "GATEWAY_PORT": str(port),
+            "STATS_PORT": str(stats),
+            "READINESS_PORT": str(readiness),
+            "ADMIN_PORT": str(admin),
+            "OTLP_HOST": collector.url.removeprefix("http://"),
+            "SESSION_KEY": "0123456789abcdef" * 4,
+            "OTEL_BSP_SCHEDULE_DELAY": "200",
+            "LLM_HOST": model.url.removeprefix("http://"),
+            "LLM_TIMEOUT": "20s",
+            "MCP_TIMEOUT": "10s",
+            "CREDIT_MCP_URL": f"{servers['credit-mcp']}/mcp",
+            "INSIGHTS_MCP_URL": f"{servers['insights-mcp']}/mcp",
+            "CREDIT_MCP_TOKEN": TOKEN,
+            "INSIGHTS_MCP_TOKEN": TOKEN,
+            **{f"AGW_KEY_{name}": key for name, key in KEYS.items()},
+            **env,
+        }
+        log = tmp_path / f"gateway-{port}.log"
+        with log.open("w") as output:
+            process = subprocess.Popen(
+                [binary, "-f", str(path)], env=environment, stdout=output, stderr=subprocess.STDOUT
+            )
+        started.append((process, collector))
+        deadline = time.monotonic() + 10
+        while True:
+            assert process.poll() is None and time.monotonic() < deadline, log.read_text()
+            try:
+                if httpx.get(f"http://127.0.0.1:{readiness}/healthz/ready", timeout=1).status_code == 200:
+                    break
+            except httpx.TransportError:
+                time.sleep(0.05)
+        return Gateway(f"http://127.0.0.1:{port}", f"http://127.0.0.1:{stats}", KEYS, collector, log)
+
+    yield start
+    for process, collector in started:
+        process.terminate()
+        process.wait(timeout=20)
+        collector.server.stop(None)
+
+
+@pytest.fixture
+def gateway(start_gateway) -> Gateway:
+    return start_gateway()
+
+
+@pytest.fixture
+def agent(gateway, monkeypatch):
+    for name, key in gateway.keys.items():
+        monkeypatch.setenv(f"AGW_KEY_{name}", key)
+    return Agent(gateway.url, PROMPTS)
+
+
+@pytest.fixture
+def review_db(app_db):
+    """The application database, reached with only the reviewer role's rights."""
+    with psycopg.connect(app_db, autocommit=True) as conn:
+        conn.execute(
+            (Path(__file__).resolve().parents[2] / "ai_platform/agents/review/writer_role.sql").read_text()
+        )
+    return psycopg.conninfo.make_conninfo(app_db, options="-c role=credit_agents_reviewer")
+
+
+@pytest.fixture
+def service(review_db, gateway, agent, run_server):
+    store = ReviewStore(review_db)
+    yield ReviewService(
+        store,
+        EvidenceSource(gateway.mcp("credit"), gateway.keys["REVIEW_SERVICE"], fresh_delay=0.05),
+        A2AClient(run_server(agent_app(agent)) + PATH, "credit-review", timeout=15, backoff=0.1),
+        prompt_revision(PROMPTS),
+        "Qwen/Qwen3-0.6B",
+    )
+    store.pool.close()

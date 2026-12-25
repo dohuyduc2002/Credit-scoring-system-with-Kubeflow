@@ -1,0 +1,64 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: agent-gateway
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agent-gateway
+  labels: {app.kubernetes.io/name: agent-gateway}
+spec:
+  selector:
+    matchLabels: {app.kubernetes.io/name: agent-gateway}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: agent-gateway}
+    spec:
+      serviceAccountName: agent-gateway
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: agentgateway
+          image: agentgateway
+          args: [-f, /etc/agentgateway/config.yaml]
+          env:
+            - {name: GATEWAY_PORT, value: "8080"}
+            - {name: ADMIN_PORT, value: "15000"}
+            - {name: STATS_PORT, value: "15020"}
+            - {name: READINESS_PORT, value: "15021"}
+            - {name: OTLP_HOST, value: "otel-collector.monitoring.svc.cluster.local:4317"}
+            - {name: LLM_HOST, value: "credit-llm-predictor.credit-serving.svc.cluster.local:80"}
+            - {name: LLM_TIMEOUT, value: 120s}
+            - {name: MCP_TIMEOUT, value: 30s}
+            - {name: CREDIT_MCP_URL, value: "http://credit-mcp.credit-agents.svc.cluster.local:8080/mcp"}
+            - {name: INSIGHTS_MCP_URL, value: "http://insights-mcp.credit-agents.svc.cluster.local:8080/mcp"}
+          envFrom:
+            - secretRef: {name: agent-gateway-secrets}
+          ports:
+            - {name: http, containerPort: 8080}
+            - {name: metrics, containerPort: 15020}
+            - {name: readiness, containerPort: 15021}
+          readinessProbe:
+            httpGet: {path: /healthz/ready, port: readiness}
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket: {port: http}
+            periodSeconds: 10
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: "1", memory: 512Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: config, mountPath: /etc/agentgateway, readOnly: true}
+      volumes:
+        - name: config
+          configMap: {name: agent-gateway-config}

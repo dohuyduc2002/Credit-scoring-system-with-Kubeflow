@@ -22,6 +22,9 @@ class Chunk:
         return hashlib.sha256(f"{self.title}\n{self.section}\n{self.content}".encode()).hexdigest()
 
 
+CHUNK_ID_PATTERN = r"^[a-z0-9-]+#[a-z0-9-]+$"
+
+
 def slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
 

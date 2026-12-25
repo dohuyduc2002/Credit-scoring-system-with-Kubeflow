@@ -2,7 +2,7 @@
 
 Commands follow `helm/README.md` of kagent v1.1.1 and the chart READMEs of
 [kagent-dev/substrate v1.1.0](https://github.com/kagent-dev/substrate/tree/v1.1.0/charts). Run them from the
-repository root. `kagent-crds` and `substrate-crds` take no values.
+repository root, or use `infra/install.sh agents`, which does all of this in order. `kagent-crds` and `substrate-crds` take no values.
 
 ## Prerequisites
 
@@ -42,8 +42,13 @@ equivalents. Pass passwords through environment variables. Then create the Secre
 | `ate-system` | `substrate-postgres-owner` | `ownerConnectionString` |
 | `ate-system` | `substrate-postgres-readwrite` | `readWriteConnectionString` |
 | `ate-system` | `ate-snapshot-s3` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` |
-| `credit-agents` | `credit-mcp-auth`, `insights-mcp-auth` | `token` (random, 16+ characters), `authorization` (`Bearer <token>`) |
-| `credit-agents` | `credit-agents-warehouse` | `WAREHOUSE_USER`, `WAREHOUSE_PASSWORD` |
+| `credit-agents` | `credit-mcp-auth`, `insights-mcp-auth` | `token` (random, 16+ characters) |
+| `agent-gateway` | `agent-gateway-secrets` | `SESSION_KEY` (64 hex), `CREDIT_MCP_TOKEN`, `INSIGHTS_MCP_TOKEN` (the two tokens above), `AGW_KEY_{COORDINATOR,RISK_ANALYST,POLICY_SPECIALIST,MONITORING_SPECIALIST,REVIEW_SERVICE}` |
+| `credit-agents` | `gateway-key-coordinator`, `gateway-key-review-service` | `apiKey` (the matching `AGW_KEY_*`) |
+| `credit-agents` | `gateway-key-risk-analyst`, `gateway-key-policy-specialist`, `gateway-key-monitoring-specialist` | `authorization` (`Bearer <AGW_KEY_*>`) |
+| `credit-agents` | `credit-review-auth` | `REVIEW_ANALYST_TOKENS` (JSON, analyst name to token) |
+| `credit-agents` | `credit-review-app-db` | `APP_DB_USER`, `APP_DB_PASSWORD` |
+| `credit-agents` | `credit-agents-app-db` | `APP_DB_USER`, `APP_DB_PASSWORD` |
 
 ## 3. Substrate, then kagent
 
@@ -65,12 +70,19 @@ Install the released `kagent` chart, not the source tree: the release adds the d
 ## 4. Policy corpus and agents
 
 ```bash
-# As the warehouse owner: WAREHOUSE_* plus EMBEDDINGS_BACKEND as in the agents ConfigMap.
+# As the database owner: APP_DB_* plus EMBEDDINGS_BACKEND as in the agents ConfigMap.
 python -m ai_platform.agents.rag ingest
 # Least privilege for the MCP servers (needs the ingestion and RAG tables).
-psql "$WAREHOUSE_ADMIN_URL" -v ON_ERROR_STOP=1 -f ai_platform/agents/rag/reader_role.sql \
+psql "$APP_DB_ADMIN_URL" -v ON_ERROR_STOP=1 -f ai_platform/agents/rag/reader_role.sql \
   -c 'grant credit_agents_reader to credit_agents'
+# Role of the review API and worker (needs data_platform/ingestion/sql/app_db/004_credit_reviews.sql).
+psql "$APP_DB_ADMIN_URL" -v ON_ERROR_STOP=1 -f ai_platform/agents/review/writer_role.sql \
+  -c 'grant credit_agents_reviewer to <review login>'
+# Needs KEDA. The gateway comes first: the agents reach the model and tools only through it.
+kubectl apply -k infra/kubernetes/agent-gateway
 kubectl apply -k infra/kubernetes/agents
+kubectl apply -k infra/kubernetes/agents/worker-pool
+kubectl apply -k infra/kubernetes/agent-gateway/dashboard
 kubectl get agents.api.kagent.dev -n credit-agents
 ```
 

@@ -1,4 +1,5 @@
-# The KServe-hosted vLLM service. It takes no API key, so no Secret is referenced.
+# The model is reached only through agent-gateway. Secret gateway-key-coordinator (key apiKey) holds the
+# coordinator's gateway key; the Substrate egress gateway injects it, so the sandbox never sees it.
 apiVersion: api.kagent.dev/v1alpha3
 kind: ModelConfig
 metadata:
@@ -6,8 +7,10 @@ metadata:
 spec:
   provider: OpenAI
   model: credit-llm
+  apiKeySecret: gateway-key-coordinator
+  apiKeySecretKey: apiKey
   openAI:
-    baseUrl: http://credit-llm-predictor.credit-serving.svc.cluster.local/openai/v1
+    baseUrl: http://agent-gateway.agent-gateway.svc.cluster.local:8080/v1
     apiFormat: chatCompletions
     temperature: "0"
     maxTokens: 1024

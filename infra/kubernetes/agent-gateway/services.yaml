@@ -1,0 +1,52 @@
+# One gateway, several names: the Substrate egress gateway injects one credential per origin, so each
+# agent identity used inside the coordinator's actor needs an origin of its own.
+apiVersion: v1
+kind: Service
+metadata:
+  name: agent-gateway
+  labels: {app.kubernetes.io/name: agent-gateway}
+spec:
+  selector: {app.kubernetes.io/name: agent-gateway}
+  ports:
+    - {name: http, port: 8080, targetPort: http}
+    - {name: metrics, port: 15020, targetPort: metrics}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: agent-gateway-risk
+  labels: {app.kubernetes.io/name: agent-gateway-risk}
+spec:
+  selector: {app.kubernetes.io/name: agent-gateway}
+  ports:
+    - {name: http, port: 8080, targetPort: http}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: agent-gateway-policy
+  labels: {app.kubernetes.io/name: agent-gateway-policy}
+spec:
+  selector: {app.kubernetes.io/name: agent-gateway}
+  ports:
+    - {name: http, port: 8080, targetPort: http}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: agent-gateway-monitoring
+  labels: {app.kubernetes.io/name: agent-gateway-monitoring}
+spec:
+  selector: {app.kubernetes.io/name: agent-gateway}
+  ports:
+    - {name: http, port: 8080, targetPort: http}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: agent-gateway
+spec:
+  selector:
+    matchLabels: {app.kubernetes.io/name: agent-gateway}
+  endpoints:
+    - {port: metrics, interval: 30s}

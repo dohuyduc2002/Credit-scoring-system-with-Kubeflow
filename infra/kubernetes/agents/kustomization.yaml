@@ -1,4 +1,5 @@
-# Credit agents: MCP tool servers and the kagent 1.1 resources. Namespaces come from ../namespaces;
+# Credit agents: MCP tool servers, the review API and worker, and the kagent 1.1 resources. Needs KEDA
+# and ../agent-gateway. Namespaces come from ../namespaces;
 # kagent, its CRDs, Substrate and the kagent-default WorkerPool come from ../../helm/kagent.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
@@ -6,6 +7,7 @@ namespace: credit-agents
 resources:
   - credit-mcp.yaml
   - insights-mcp.yaml
+  - review.yaml
   - networkpolicy.yaml
   - kagent/modelconfig.yaml
   - kagent/remotemcpservers.yaml
@@ -24,13 +26,23 @@ configMapGenerator:
   - name: credit-agents-env
     literals:
       - CREDIT_API_URL=http://credit-api.credit-serving.svc.cluster.local:8000
-      - WAREHOUSE_HOST=warehouse-postgres.data-platform.svc.cluster.local
-      - WAREHOUSE_PORT=5432
-      - WAREHOUSE_DB=credit
+      - APP_DB_HOST=app-postgres.data-platform.svc.cluster.local
+      - APP_DB_PORT=5432
+      - APP_DB_NAME=credit
       # "openai" with EMBEDDINGS_URL and EMBEDDINGS_MODEL switches to an embedding service. The ingestion
       # job must use the same values: search refuses vectors written by another model.
       - EMBEDDINGS_BACKEND=hashing
       - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector.monitoring.svc.cluster.local:4317
+  - name: credit-review-env
+    literals:
+      - AGENT_A2A_URL=http://kagent-controller.kagent.svc.cluster.local:8083/agents/credit-agents/credit-coordinator
+      - AGENT_TIMEOUT_SECONDS=240
+      - EVIDENCE_MCP_URL=http://agent-gateway.agent-gateway.svc.cluster.local:8080/mcp/credit
+      - PROMPTS_DIR=/etc/credit-prompts
+      # What infra/kubernetes/ml-serving serves; stored on every review.
+      - LLM_MODEL_REVISION=hf://Qwen/Qwen3-0.6B
+      - KAFKA_BOOTSTRAP_SERVERS=credit-kafka-kafka-bootstrap.kafka.svc.cluster.local:9092
+      - SCHEMA_REGISTRY_URL=http://schema-registry.kafka.svc.cluster.local:8081
   - name: credit-prompts
     files:
       - prompts/safety.md

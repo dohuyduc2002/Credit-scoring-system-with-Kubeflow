@@ -10,6 +10,10 @@ ENV PATH=/opt/venv/bin:$PATH PYTHONPATH=/app PYTHONUNBUFFERED=1 PYTHONDONTWRITEB
 RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin app
 COPY --from=build /opt/venv /opt/venv
 COPY ai_platform/agents /app/ai_platform/agents
+# The Kafka wire format and schemas have one definition, owned by the streaming jobs.
+COPY data_platform/__init__.py /app/data_platform/
+COPY data_platform/streaming/__init__.py data_platform/streaming/codec.py /app/data_platform/streaming/
+COPY data_platform/streaming/schemas /app/data_platform/streaming/schemas
 WORKDIR /app
 USER 10001
 EXPOSE 8080

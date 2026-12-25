@@ -10,10 +10,10 @@ from mcp.client.streamable_http import streamable_http_client
 from conftest import TOKEN
 
 
-def session(base_url: str, action, token: str = TOKEN):
+def session(base_url: str, action, token: str = TOKEN, path: str = "/mcp"):
     async def run():
         async with httpx2.AsyncClient(headers={"Authorization": f"Bearer {token}"}, timeout=20) as http:
-            async with Client(streamable_http_client(f"{base_url}/mcp", http_client=http)) as client:
+            async with Client(streamable_http_client(f"{base_url}{path}", http_client=http)) as client:
                 return await action(client)
 
     return asyncio.run(run())
