@@ -1,0 +1,28 @@
+[project]
+name = "credit-scorer-predictor"
+version = "0.1.0"
+description = "KServe predictor for the credit underwriting pipeline"
+requires-python = "==3.12.*"
+dependencies = [
+    "boto3>=1.45",
+    "cloudpickle>=3.1",
+    "kserve==0.21.0",
+    "lightgbm==4.7.0",
+    "mlflow==3.19.0",
+    "numpy>=2.5,<2.6",
+    "optbinning==1.1.0",
+    "pandas==2.3.3",
+    "pyyaml>=6",
+    "scikit-learn==1.10.0",
+    "xgboost==3.5.0",
+]
+
+[tool.uv]
+package = false
+# Same versions as the training image, so tests/ml exercises what ships.
+constraint-dependencies = ["kubernetes==30.1.0", "urllib3==2.8.0"]
+
+[tool.ruff]
+src = ["../.."]
+line-length = 100
+target-version = "py312"

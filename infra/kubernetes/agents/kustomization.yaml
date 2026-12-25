@@ -15,7 +15,8 @@ resources:
   - kagent/agent.yaml
 images:
   - name: credit-agents
-    newTag: "1.0.0"
+    newName: docker.io/microwave1005/credit-agents
+    newTag: "0.1.0"
 generatorOptions:
   # kagent references ConfigMaps by name and kustomize cannot rewrite names inside custom resources.
   disableNameSuffixHash: true

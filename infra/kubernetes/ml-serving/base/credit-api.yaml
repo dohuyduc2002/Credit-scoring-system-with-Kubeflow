@@ -1,0 +1,111 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: credit-api
+  namespace: credit-serving
+data:
+  WAREHOUSE_HOST: warehouse-postgres.data-platform
+  WAREHOUSE_PORT: "5432"
+  WAREHOUSE_DB: credit
+  SCORER_URL: http://credit-scorer.credit-serving.svc.cluster.local
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector.monitoring:4317
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: credit-api
+  namespace: credit-serving
+  labels: {app: credit-api}
+spec:
+  selector:
+    matchLabels: {app: credit-api}
+  template:
+    metadata:
+      labels: {app: credit-api}
+    spec:
+      serviceAccountName: credit-api
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: {type: RuntimeDefault}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {app: credit-api}
+      containers:
+        - name: credit-api
+          image: docker.io/microwave1005/credit-api
+          ports:
+            - {name: http, containerPort: 8000}
+          envFrom:
+            - configMapRef: {name: credit-api}
+            - secretRef: {name: warehouse-credentials}
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {cpu: "1", memory: 512Mi}
+          readinessProbe:
+            httpGet: {path: /readyz, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 15
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: credit-api
+  namespace: credit-serving
+  labels: {app: credit-api}
+spec:
+  selector: {app: credit-api}
+  ports:
+    - {name: http, port: 8000, targetPort: http}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: credit-api
+  namespace: credit-serving
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: credit-api}
+  minReplicas: 2
+  maxReplicas: 6
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: {type: Utilization, averageUtilization: 70}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: credit-api
+  namespace: credit-serving
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {app: credit-api}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: credit-api
+  namespace: credit-serving
+spec:
+  selector:
+    matchLabels: {app: credit-api}
+  endpoints:
+    - {port: http, path: /metrics, interval: 30s}

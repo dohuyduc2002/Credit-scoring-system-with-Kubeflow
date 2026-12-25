@@ -1,0 +1,37 @@
+# Qwen3-0.6B on CPU with the KServe huggingface runtime, whose vLLM backend serves the
+# OpenAI API at http://credit-llm-predictor.credit-serving.svc.cluster.local/openai/v1
+# with model name credit-llm (the runtime passes --model_name={{.Name}}).
+apiVersion: serving.kserve.io/v1beta1
+kind: InferenceService
+metadata:
+  name: credit-llm
+  namespace: credit-serving
+  labels:
+    networking.knative.dev/visibility: cluster-local
+  annotations:
+    serving.kserve.io/deploymentMode: Knative
+spec:
+  predictor:
+    serviceAccountName: credit-llm
+    minReplicas: 1
+    maxReplicas: 1
+    annotations:
+      serving.knative.dev/progress-deadline: 30m
+    model:
+      modelFormat: {name: huggingface}
+      runtime: kserve-huggingfaceserver
+      storageUri: hf://Qwen/Qwen3-0.6B
+      args:
+        - --backend=vllm
+        - --dtype=float32
+        - --max-model-len=8192
+        - --enable-auto-tool-choice
+        - --tool-call-parser=hermes
+      env:
+        - name: VLLM_CPU_KVCACHE_SIZE # GiB
+          value: "1"
+        - name: HF_HOME
+          value: /tmp/huggingface
+      resources:
+        requests: {cpu: "2", memory: 6Gi}
+        limits: {cpu: "4", memory: 8Gi}

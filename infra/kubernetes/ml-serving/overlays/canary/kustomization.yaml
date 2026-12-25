@@ -1,0 +1,18 @@
+# Canary: send 10% of scoring traffic to a new revision that loads the challenger.
+#   kubectl apply -k infra/kubernetes/ml-serving/overlays/canary
+# If it behaves, promote (python -m ai_platform.ml.tracking promote) and apply the base again;
+# to abort, just apply the base again. The other 90% stays on the previous ready revision, so
+# apply this only when the base is already serving.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+patches:
+  - target: {kind: InferenceService, name: credit-scorer}
+    patch: |-
+      - op: add
+        path: /spec/predictor/canaryTrafficPercent
+        value: 10
+      - op: replace
+        path: /spec/predictor/containers/0/env/0/value
+        value: models:/credit-underwriting@challenger

@@ -1,0 +1,13 @@
+# Kubeflow notebook with the training dependencies, for interactive work on ai_platform.ml.
+# Build from the repository root:
+#   docker build -f ai_platform/ml/Dockerfile.notebook .
+FROM ghcr.io/astral-sh/uv:0.11.32 AS uv
+
+FROM ghcr.io/kubeflow/kubeflow/notebook-servers/jupyter-scipy:v1.11.1
+COPY --from=uv /uv /usr/local/bin/uv
+COPY ai_platform/ml/pyproject.toml ai_platform/ml/uv.lock /tmp/ml/
+# A separate kernel keeps the pinned versions apart from the image's own Python.
+RUN uv export --project /tmp/ml --frozen --no-hashes --output-file /tmp/ml/requirements.txt \
+    && uv venv --python 3.12 /home/jovyan/.venvs/credit \
+    && uv pip install --python /home/jovyan/.venvs/credit -r /tmp/ml/requirements.txt ipykernel \
+    && /home/jovyan/.venvs/credit/bin/python -m ipykernel install --user --name credit-ml

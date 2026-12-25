@@ -1,0 +1,34 @@
+[project]
+name = "credit-ml"
+version = "0.1.0"
+description = "Credit underwriting training, Kubeflow pipeline, tracking and drift monitoring"
+requires-python = "==3.12.*"
+dependencies = [
+    "boto3>=1.45",
+    "cloudpickle>=3.1",
+    "evidently==0.7.23",
+    "kfp==2.18.3",
+    "kfp-kubernetes==2.18.3",
+    "lightgbm==4.7.0",
+    "matplotlib>=3.10",
+    "mlflow==3.19.0",
+    "numpy>=2.5,<2.6",
+    "optbinning==1.1.0",
+    "optuna==5.1.0",
+    "pandas==2.3.3",
+    "psycopg[binary]>=3.3",
+    "pyarrow>=26",
+    "pyyaml>=6",
+    "requests>=2.32",
+    "scikit-learn==1.10.0",
+    "shap>=0.54",
+    "xgboost==3.5.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+src = ["../.."]
+line-length = 100
+target-version = "py312"

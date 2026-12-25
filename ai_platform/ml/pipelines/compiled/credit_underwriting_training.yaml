@@ -1,0 +1,851 @@
+# PIPELINE DEFINITION
+# Name: credit-underwriting-training
+# Description: Train, compare and register the credit scorer.
+# Inputs:
+#    experiment: str [Default: 'credit-underwriting']
+#    mlflow_tracking_uri: str [Default: 'http://mlflow.mlflow:5000']
+#    snapshot_uri: str
+#    trials: int [Default: 20.0]
+components:
+  comp-evaluate-and-register:
+    executorLabel: exec-evaluate-and-register
+    inputDefinitions:
+      artifacts:
+        model:
+          artifactType:
+            schemaTitle: system.Model
+            schemaVersion: 0.0.1
+        snapshot:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+        summary:
+          artifactType:
+            schemaTitle: system.Artifact
+            schemaVersion: 0.0.1
+      parameters:
+        tracking_uri:
+          parameterType: STRING
+    outputDefinitions:
+      artifacts:
+        metrics:
+          artifactType:
+            schemaTitle: system.Metrics
+            schemaVersion: 0.0.1
+  comp-select-model:
+    executorLabel: exec-select-model
+    inputDefinitions:
+      artifacts:
+        baseline_model:
+          artifactType:
+            schemaTitle: system.Model
+            schemaVersion: 0.0.1
+        baseline_summary:
+          artifactType:
+            schemaTitle: system.Artifact
+            schemaVersion: 0.0.1
+        lgbm_model:
+          artifactType:
+            schemaTitle: system.Model
+            schemaVersion: 0.0.1
+        lgbm_summary:
+          artifactType:
+            schemaTitle: system.Artifact
+            schemaVersion: 0.0.1
+        logreg_model:
+          artifactType:
+            schemaTitle: system.Model
+            schemaVersion: 0.0.1
+        logreg_summary:
+          artifactType:
+            schemaTitle: system.Artifact
+            schemaVersion: 0.0.1
+        xgb_model:
+          artifactType:
+            schemaTitle: system.Model
+            schemaVersion: 0.0.1
+        xgb_summary:
+          artifactType:
+            schemaTitle: system.Artifact
+            schemaVersion: 0.0.1
+    outputDefinitions:
+      artifacts:
+        model:
+          artifactType:
+            schemaTitle: system.Model
+            schemaVersion: 0.0.1
+        summary:
+          artifactType:
+            schemaTitle: system.Artifact
+            schemaVersion: 0.0.1
+  comp-train-candidate:
+    executorLabel: exec-train-candidate
+    inputDefinitions:
+      artifacts:
+        snapshot:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+      parameters:
+        candidate:
+          parameterType: STRING
+        experiment:
+          parameterType: STRING
+        tracking_uri:
+          parameterType: STRING
+        trials:
+          parameterType: NUMBER_INTEGER
+    outputDefinitions:
+      artifacts:
+        model:
+          artifactType:
+            schemaTitle: system.Model
+            schemaVersion: 0.0.1
+        summary:
+          artifactType:
+            schemaTitle: system.Artifact
+            schemaVersion: 0.0.1
+  comp-train-candidate-2:
+    executorLabel: exec-train-candidate-2
+    inputDefinitions:
+      artifacts:
+        snapshot:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+      parameters:
+        candidate:
+          parameterType: STRING
+        experiment:
+          parameterType: STRING
+        tracking_uri:
+          parameterType: STRING
+        trials:
+          parameterType: NUMBER_INTEGER
+    outputDefinitions:
+      artifacts:
+        model:
+          artifactType:
+            schemaTitle: system.Model
+            schemaVersion: 0.0.1
+        summary:
+          artifactType:
+            schemaTitle: system.Artifact
+            schemaVersion: 0.0.1
+  comp-train-candidate-3:
+    executorLabel: exec-train-candidate-3
+    inputDefinitions:
+      artifacts:
+        snapshot:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+      parameters:
+        candidate:
+          parameterType: STRING
+        experiment:
+          parameterType: STRING
+        tracking_uri:
+          parameterType: STRING
+        trials:
+          parameterType: NUMBER_INTEGER
+    outputDefinitions:
+      artifacts:
+        model:
+          artifactType:
+            schemaTitle: system.Model
+            schemaVersion: 0.0.1
+        summary:
+          artifactType:
+            schemaTitle: system.Artifact
+            schemaVersion: 0.0.1
+  comp-train-candidate-4:
+    executorLabel: exec-train-candidate-4
+    inputDefinitions:
+      artifacts:
+        snapshot:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+      parameters:
+        candidate:
+          parameterType: STRING
+        experiment:
+          parameterType: STRING
+        tracking_uri:
+          parameterType: STRING
+        trials:
+          parameterType: NUMBER_INTEGER
+    outputDefinitions:
+      artifacts:
+        model:
+          artifactType:
+            schemaTitle: system.Model
+            schemaVersion: 0.0.1
+        summary:
+          artifactType:
+            schemaTitle: system.Artifact
+            schemaVersion: 0.0.1
+  comp-validate-snapshot:
+    executorLabel: exec-validate-snapshot
+    inputDefinitions:
+      parameters:
+        snapshot_uri:
+          parameterType: STRING
+    outputDefinitions:
+      artifacts:
+        snapshot:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+deploymentSpec:
+  executors:
+    exec-evaluate-and-register:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - evaluate_and_register
+        command:
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef evaluate_and_register(\n    snapshot: Input[Dataset],\n    model:\
+          \ Input[Model],\n    summary: Input[Artifact],\n    tracking_uri: str,\n\
+          \    metrics: Output[Metrics],\n):\n    from pathlib import Path\n\n   \
+          \ import mlflow\n\n    from ai_platform.ml.pipelines import steps\n\n  \
+          \  mlflow.set_tracking_uri(tracking_uri)\n    result = steps.evaluate_and_register(Path(snapshot.path),\
+          \ Path(model.path), Path(summary.path))\n    for name, value in result[\"\
+          test\"].items():\n        metrics.log_metric(f\"test_{name}\", value)\n\
+          \    metrics.metadata[\"model_version\"] = result[\"model_version\"]\n\n"
+        env:
+        - name: CREDIT_ML_IMAGE
+          value: docker.io/microwave1005/credit-ml:0.1.0
+        image: docker.io/microwave1005/credit-ml:0.1.0
+        resources:
+          cpuLimit: 2.0
+          cpuRequest: 0.5
+          memoryLimit: 4.294967296
+          memoryRequest: 2.147483648
+          resourceCpuLimit: '2'
+          resourceCpuRequest: 500m
+          resourceMemoryLimit: 4Gi
+          resourceMemoryRequest: 2Gi
+    exec-select-model:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - select_model
+        command:
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef select_model(\n    baseline_model: Input[Model],\n    baseline_summary:\
+          \ Input[Artifact],\n    logreg_model: Input[Model],\n    logreg_summary:\
+          \ Input[Artifact],\n    xgb_model: Input[Model],\n    xgb_summary: Input[Artifact],\n\
+          \    lgbm_model: Input[Model],\n    lgbm_summary: Input[Artifact],\n   \
+          \ model: Output[Model],\n    summary: Output[Artifact],\n):\n    from pathlib\
+          \ import Path\n\n    from ai_platform.ml.pipelines import steps\n\n    models\
+          \ = [baseline_model, logreg_model, xgb_model, lgbm_model]\n    summaries\
+          \ = [baseline_summary, logreg_summary, xgb_summary, lgbm_summary]\n    model.metadata[\"\
+          candidate\"] = steps.select(\n        [Path(m.path) for m in models],\n\
+          \        [Path(s.path) for s in summaries],\n        Path(model.path),\n\
+          \        Path(summary.path),\n    )\n\n"
+        env:
+        - name: CREDIT_ML_IMAGE
+          value: docker.io/microwave1005/credit-ml:0.1.0
+        image: docker.io/microwave1005/credit-ml:0.1.0
+        resources:
+          cpuLimit: 2.0
+          cpuRequest: 0.25
+          memoryLimit: 4.294967296
+          memoryRequest: 0.536870912
+          resourceCpuLimit: '2'
+          resourceCpuRequest: 250m
+          resourceMemoryLimit: 4Gi
+          resourceMemoryRequest: 512Mi
+    exec-train-candidate:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - train_candidate
+        command:
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef train_candidate(\n    candidate: str,\n    trials: int,\n   \
+          \ experiment: str,\n    tracking_uri: str,\n    snapshot: Input[Dataset],\n\
+          \    model: Output[Model],\n    summary: Output[Artifact],\n):\n    from\
+          \ pathlib import Path\n\n    import mlflow\n\n    from ai_platform.ml.pipelines\
+          \ import steps\n\n    mlflow.set_tracking_uri(tracking_uri)\n    steps.train(\n\
+          \        candidate, trials, experiment, Path(snapshot.path), Path(model.path),\
+          \ Path(summary.path)\n    )\n\n"
+        env:
+        - name: CREDIT_ML_IMAGE
+          value: docker.io/microwave1005/credit-ml:0.1.0
+        image: docker.io/microwave1005/credit-ml:0.1.0
+        resources:
+          cpuLimit: 2.0
+          cpuRequest: 1.0
+          memoryLimit: 4.294967296
+          memoryRequest: 2.147483648
+          resourceCpuLimit: '2'
+          resourceCpuRequest: '1'
+          resourceMemoryLimit: 4Gi
+          resourceMemoryRequest: 2Gi
+    exec-train-candidate-2:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - train_candidate
+        command:
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef train_candidate(\n    candidate: str,\n    trials: int,\n   \
+          \ experiment: str,\n    tracking_uri: str,\n    snapshot: Input[Dataset],\n\
+          \    model: Output[Model],\n    summary: Output[Artifact],\n):\n    from\
+          \ pathlib import Path\n\n    import mlflow\n\n    from ai_platform.ml.pipelines\
+          \ import steps\n\n    mlflow.set_tracking_uri(tracking_uri)\n    steps.train(\n\
+          \        candidate, trials, experiment, Path(snapshot.path), Path(model.path),\
+          \ Path(summary.path)\n    )\n\n"
+        env:
+        - name: CREDIT_ML_IMAGE
+          value: docker.io/microwave1005/credit-ml:0.1.0
+        image: docker.io/microwave1005/credit-ml:0.1.0
+        resources:
+          cpuLimit: 2.0
+          cpuRequest: 1.0
+          memoryLimit: 4.294967296
+          memoryRequest: 2.147483648
+          resourceCpuLimit: '2'
+          resourceCpuRequest: '1'
+          resourceMemoryLimit: 4Gi
+          resourceMemoryRequest: 2Gi
+    exec-train-candidate-3:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - train_candidate
+        command:
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef train_candidate(\n    candidate: str,\n    trials: int,\n   \
+          \ experiment: str,\n    tracking_uri: str,\n    snapshot: Input[Dataset],\n\
+          \    model: Output[Model],\n    summary: Output[Artifact],\n):\n    from\
+          \ pathlib import Path\n\n    import mlflow\n\n    from ai_platform.ml.pipelines\
+          \ import steps\n\n    mlflow.set_tracking_uri(tracking_uri)\n    steps.train(\n\
+          \        candidate, trials, experiment, Path(snapshot.path), Path(model.path),\
+          \ Path(summary.path)\n    )\n\n"
+        env:
+        - name: CREDIT_ML_IMAGE
+          value: docker.io/microwave1005/credit-ml:0.1.0
+        image: docker.io/microwave1005/credit-ml:0.1.0
+        resources:
+          cpuLimit: 2.0
+          cpuRequest: 1.0
+          memoryLimit: 4.294967296
+          memoryRequest: 2.147483648
+          resourceCpuLimit: '2'
+          resourceCpuRequest: '1'
+          resourceMemoryLimit: 4Gi
+          resourceMemoryRequest: 2Gi
+    exec-train-candidate-4:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - train_candidate
+        command:
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef train_candidate(\n    candidate: str,\n    trials: int,\n   \
+          \ experiment: str,\n    tracking_uri: str,\n    snapshot: Input[Dataset],\n\
+          \    model: Output[Model],\n    summary: Output[Artifact],\n):\n    from\
+          \ pathlib import Path\n\n    import mlflow\n\n    from ai_platform.ml.pipelines\
+          \ import steps\n\n    mlflow.set_tracking_uri(tracking_uri)\n    steps.train(\n\
+          \        candidate, trials, experiment, Path(snapshot.path), Path(model.path),\
+          \ Path(summary.path)\n    )\n\n"
+        env:
+        - name: CREDIT_ML_IMAGE
+          value: docker.io/microwave1005/credit-ml:0.1.0
+        image: docker.io/microwave1005/credit-ml:0.1.0
+        resources:
+          cpuLimit: 2.0
+          cpuRequest: 1.0
+          memoryLimit: 4.294967296
+          memoryRequest: 2.147483648
+          resourceCpuLimit: '2'
+          resourceCpuRequest: '1'
+          resourceMemoryLimit: 4Gi
+          resourceMemoryRequest: 2Gi
+    exec-validate-snapshot:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - validate_snapshot
+        command:
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef validate_snapshot(snapshot_uri: str, snapshot: Output[Dataset]):\n\
+          \    from pathlib import Path\n\n    from ai_platform.ml.pipelines import\
+          \ steps\n\n    snapshot.metadata.update(steps.validate_snapshot(snapshot_uri,\
+          \ Path(snapshot.path)))\n\n"
+        env:
+        - name: CREDIT_ML_IMAGE
+          value: docker.io/microwave1005/credit-ml:0.1.0
+        image: docker.io/microwave1005/credit-ml:0.1.0
+        resources:
+          cpuLimit: 2.0
+          cpuRequest: 0.25
+          memoryLimit: 4.294967296
+          memoryRequest: 1.073741824
+          resourceCpuLimit: '2'
+          resourceCpuRequest: 250m
+          resourceMemoryLimit: 4Gi
+          resourceMemoryRequest: 1Gi
+pipelineInfo:
+  description: Train, compare and register the credit scorer.
+  name: credit-underwriting-training
+root:
+  dag:
+    tasks:
+      evaluate-and-register:
+        cachingOptions: {}
+        componentRef:
+          name: comp-evaluate-and-register
+        dependentTasks:
+        - select-model
+        - validate-snapshot
+        inputs:
+          artifacts:
+            model:
+              taskOutputArtifact:
+                outputArtifactKey: model
+                producerTask: select-model
+            snapshot:
+              taskOutputArtifact:
+                outputArtifactKey: snapshot
+                producerTask: validate-snapshot
+            summary:
+              taskOutputArtifact:
+                outputArtifactKey: summary
+                producerTask: select-model
+          parameters:
+            tracking_uri:
+              componentInputParameter: mlflow_tracking_uri
+        taskInfo:
+          name: evaluate-and-register
+      select-model:
+        cachingOptions: {}
+        componentRef:
+          name: comp-select-model
+        dependentTasks:
+        - train-candidate
+        - train-candidate-2
+        - train-candidate-3
+        - train-candidate-4
+        inputs:
+          artifacts:
+            baseline_model:
+              taskOutputArtifact:
+                outputArtifactKey: model
+                producerTask: train-candidate
+            baseline_summary:
+              taskOutputArtifact:
+                outputArtifactKey: summary
+                producerTask: train-candidate
+            lgbm_model:
+              taskOutputArtifact:
+                outputArtifactKey: model
+                producerTask: train-candidate-4
+            lgbm_summary:
+              taskOutputArtifact:
+                outputArtifactKey: summary
+                producerTask: train-candidate-4
+            logreg_model:
+              taskOutputArtifact:
+                outputArtifactKey: model
+                producerTask: train-candidate-2
+            logreg_summary:
+              taskOutputArtifact:
+                outputArtifactKey: summary
+                producerTask: train-candidate-2
+            xgb_model:
+              taskOutputArtifact:
+                outputArtifactKey: model
+                producerTask: train-candidate-3
+            xgb_summary:
+              taskOutputArtifact:
+                outputArtifactKey: summary
+                producerTask: train-candidate-3
+        taskInfo:
+          name: select-model
+      train-candidate:
+        cachingOptions: {}
+        componentRef:
+          name: comp-train-candidate
+        dependentTasks:
+        - validate-snapshot
+        inputs:
+          artifacts:
+            snapshot:
+              taskOutputArtifact:
+                outputArtifactKey: snapshot
+                producerTask: validate-snapshot
+          parameters:
+            candidate:
+              runtimeValue:
+                constant: baseline
+            experiment:
+              componentInputParameter: experiment
+            tracking_uri:
+              componentInputParameter: mlflow_tracking_uri
+            trials:
+              componentInputParameter: trials
+        taskInfo:
+          name: train-baseline
+      train-candidate-2:
+        cachingOptions: {}
+        componentRef:
+          name: comp-train-candidate-2
+        dependentTasks:
+        - validate-snapshot
+        inputs:
+          artifacts:
+            snapshot:
+              taskOutputArtifact:
+                outputArtifactKey: snapshot
+                producerTask: validate-snapshot
+          parameters:
+            candidate:
+              runtimeValue:
+                constant: logreg
+            experiment:
+              componentInputParameter: experiment
+            tracking_uri:
+              componentInputParameter: mlflow_tracking_uri
+            trials:
+              componentInputParameter: trials
+        taskInfo:
+          name: train-logreg
+      train-candidate-3:
+        cachingOptions: {}
+        componentRef:
+          name: comp-train-candidate-3
+        dependentTasks:
+        - validate-snapshot
+        inputs:
+          artifacts:
+            snapshot:
+              taskOutputArtifact:
+                outputArtifactKey: snapshot
+                producerTask: validate-snapshot
+          parameters:
+            candidate:
+              runtimeValue:
+                constant: xgb
+            experiment:
+              componentInputParameter: experiment
+            tracking_uri:
+              componentInputParameter: mlflow_tracking_uri
+            trials:
+              componentInputParameter: trials
+        taskInfo:
+          name: train-xgb
+      train-candidate-4:
+        cachingOptions: {}
+        componentRef:
+          name: comp-train-candidate-4
+        dependentTasks:
+        - validate-snapshot
+        inputs:
+          artifacts:
+            snapshot:
+              taskOutputArtifact:
+                outputArtifactKey: snapshot
+                producerTask: validate-snapshot
+          parameters:
+            candidate:
+              runtimeValue:
+                constant: lgbm
+            experiment:
+              componentInputParameter: experiment
+            tracking_uri:
+              componentInputParameter: mlflow_tracking_uri
+            trials:
+              componentInputParameter: trials
+        taskInfo:
+          name: train-lgbm
+      validate-snapshot:
+        cachingOptions: {}
+        componentRef:
+          name: comp-validate-snapshot
+        inputs:
+          parameters:
+            snapshot_uri:
+              componentInputParameter: snapshot_uri
+        taskInfo:
+          name: validate-snapshot
+  inputDefinitions:
+    parameters:
+      experiment:
+        defaultValue: credit-underwriting
+        isOptional: true
+        parameterType: STRING
+      mlflow_tracking_uri:
+        defaultValue: http://mlflow.mlflow:5000
+        isOptional: true
+        parameterType: STRING
+      snapshot_uri:
+        parameterType: STRING
+      trials:
+        defaultValue: 20.0
+        isOptional: true
+        parameterType: NUMBER_INTEGER
+schemaVersion: 2.1.0
+sdkVersion: kfp-2.18.3
+---
+platforms:
+  kubernetes:
+    deploymentSpec:
+      executors:
+        exec-evaluate-and-register:
+          secretAsEnv:
+          - keyToEnv:
+            - envVar: AWS_ACCESS_KEY_ID
+              secretKey: AWS_ACCESS_KEY_ID
+            - envVar: AWS_SECRET_ACCESS_KEY
+              secretKey: AWS_SECRET_ACCESS_KEY
+            - envVar: S3_ENDPOINT_URL
+              secretKey: S3_ENDPOINT_URL
+            optional: false
+            secretName: lake-credentials
+            secretNameParameter:
+              runtimeValue:
+                constant: lake-credentials
+          - keyToEnv:
+            - envVar: MLFLOW_TRACKING_USERNAME
+              secretKey: MLFLOW_TRACKING_USERNAME
+            - envVar: MLFLOW_TRACKING_PASSWORD
+              secretKey: MLFLOW_TRACKING_PASSWORD
+            optional: true
+            secretName: mlflow-credentials
+            secretNameParameter:
+              runtimeValue:
+                constant: mlflow-credentials
+        exec-select-model:
+          secretAsEnv:
+          - keyToEnv:
+            - envVar: AWS_ACCESS_KEY_ID
+              secretKey: AWS_ACCESS_KEY_ID
+            - envVar: AWS_SECRET_ACCESS_KEY
+              secretKey: AWS_SECRET_ACCESS_KEY
+            - envVar: S3_ENDPOINT_URL
+              secretKey: S3_ENDPOINT_URL
+            optional: false
+            secretName: lake-credentials
+            secretNameParameter:
+              runtimeValue:
+                constant: lake-credentials
+          - keyToEnv:
+            - envVar: MLFLOW_TRACKING_USERNAME
+              secretKey: MLFLOW_TRACKING_USERNAME
+            - envVar: MLFLOW_TRACKING_PASSWORD
+              secretKey: MLFLOW_TRACKING_PASSWORD
+            optional: true
+            secretName: mlflow-credentials
+            secretNameParameter:
+              runtimeValue:
+                constant: mlflow-credentials
+        exec-train-candidate:
+          secretAsEnv:
+          - keyToEnv:
+            - envVar: AWS_ACCESS_KEY_ID
+              secretKey: AWS_ACCESS_KEY_ID
+            - envVar: AWS_SECRET_ACCESS_KEY
+              secretKey: AWS_SECRET_ACCESS_KEY
+            - envVar: S3_ENDPOINT_URL
+              secretKey: S3_ENDPOINT_URL
+            optional: false
+            secretName: lake-credentials
+            secretNameParameter:
+              runtimeValue:
+                constant: lake-credentials
+          - keyToEnv:
+            - envVar: MLFLOW_TRACKING_USERNAME
+              secretKey: MLFLOW_TRACKING_USERNAME
+            - envVar: MLFLOW_TRACKING_PASSWORD
+              secretKey: MLFLOW_TRACKING_PASSWORD
+            optional: true
+            secretName: mlflow-credentials
+            secretNameParameter:
+              runtimeValue:
+                constant: mlflow-credentials
+        exec-train-candidate-2:
+          secretAsEnv:
+          - keyToEnv:
+            - envVar: AWS_ACCESS_KEY_ID
+              secretKey: AWS_ACCESS_KEY_ID
+            - envVar: AWS_SECRET_ACCESS_KEY
+              secretKey: AWS_SECRET_ACCESS_KEY
+            - envVar: S3_ENDPOINT_URL
+              secretKey: S3_ENDPOINT_URL
+            optional: false
+            secretName: lake-credentials
+            secretNameParameter:
+              runtimeValue:
+                constant: lake-credentials
+          - keyToEnv:
+            - envVar: MLFLOW_TRACKING_USERNAME
+              secretKey: MLFLOW_TRACKING_USERNAME
+            - envVar: MLFLOW_TRACKING_PASSWORD
+              secretKey: MLFLOW_TRACKING_PASSWORD
+            optional: true
+            secretName: mlflow-credentials
+            secretNameParameter:
+              runtimeValue:
+                constant: mlflow-credentials
+        exec-train-candidate-3:
+          secretAsEnv:
+          - keyToEnv:
+            - envVar: AWS_ACCESS_KEY_ID
+              secretKey: AWS_ACCESS_KEY_ID
+            - envVar: AWS_SECRET_ACCESS_KEY
+              secretKey: AWS_SECRET_ACCESS_KEY
+            - envVar: S3_ENDPOINT_URL
+              secretKey: S3_ENDPOINT_URL
+            optional: false
+            secretName: lake-credentials
+            secretNameParameter:
+              runtimeValue:
+                constant: lake-credentials
+          - keyToEnv:
+            - envVar: MLFLOW_TRACKING_USERNAME
+              secretKey: MLFLOW_TRACKING_USERNAME
+            - envVar: MLFLOW_TRACKING_PASSWORD
+              secretKey: MLFLOW_TRACKING_PASSWORD
+            optional: true
+            secretName: mlflow-credentials
+            secretNameParameter:
+              runtimeValue:
+                constant: mlflow-credentials
+        exec-train-candidate-4:
+          secretAsEnv:
+          - keyToEnv:
+            - envVar: AWS_ACCESS_KEY_ID
+              secretKey: AWS_ACCESS_KEY_ID
+            - envVar: AWS_SECRET_ACCESS_KEY
+              secretKey: AWS_SECRET_ACCESS_KEY
+            - envVar: S3_ENDPOINT_URL
+              secretKey: S3_ENDPOINT_URL
+            optional: false
+            secretName: lake-credentials
+            secretNameParameter:
+              runtimeValue:
+                constant: lake-credentials
+          - keyToEnv:
+            - envVar: MLFLOW_TRACKING_USERNAME
+              secretKey: MLFLOW_TRACKING_USERNAME
+            - envVar: MLFLOW_TRACKING_PASSWORD
+              secretKey: MLFLOW_TRACKING_PASSWORD
+            optional: true
+            secretName: mlflow-credentials
+            secretNameParameter:
+              runtimeValue:
+                constant: mlflow-credentials
+        exec-validate-snapshot:
+          secretAsEnv:
+          - keyToEnv:
+            - envVar: AWS_ACCESS_KEY_ID
+              secretKey: AWS_ACCESS_KEY_ID
+            - envVar: AWS_SECRET_ACCESS_KEY
+              secretKey: AWS_SECRET_ACCESS_KEY
+            - envVar: S3_ENDPOINT_URL
+              secretKey: S3_ENDPOINT_URL
+            optional: false
+            secretName: lake-credentials
+            secretNameParameter:
+              runtimeValue:
+                constant: lake-credentials
+          - keyToEnv:
+            - envVar: MLFLOW_TRACKING_USERNAME
+              secretKey: MLFLOW_TRACKING_USERNAME
+            - envVar: MLFLOW_TRACKING_PASSWORD
+              secretKey: MLFLOW_TRACKING_PASSWORD
+            optional: true
+            secretName: mlflow-credentials
+            secretNameParameter:
+              runtimeValue:
+                constant: mlflow-credentials

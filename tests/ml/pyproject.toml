@@ -1,0 +1,46 @@
+# Test environment for tests/ml: every dependency of the three images, plus pytest.
+# From the repository root: uv run --project tests/ml --locked pytest tests/ml
+[project]
+name = "credit-ml-tests"
+version = "0.1.0"
+requires-python = "==3.12.*"
+dependencies = [
+    "boto3>=1.45",
+    "cloudpickle>=3.1",
+    "evidently==0.7.23",
+    "fastapi==0.168.4",
+    "httpx>=0.29",
+    "kfp-kubernetes==2.18.3",
+    "kfp==2.18.3",
+    "kserve==0.21.0",
+    "lightgbm==4.7.0",
+    "matplotlib>=3.10",
+    "mlflow==3.19.0",
+    "numpy>=2.5,<2.6",
+    "opentelemetry-exporter-otlp-proto-grpc==1.46.2",
+    "opentelemetry-instrumentation-fastapi==0.67b2",
+    "opentelemetry-instrumentation-httpx==0.67b2",
+    "opentelemetry-sdk==1.46.2",
+    "optbinning==1.1.0",
+    "optuna==5.1.0",
+    "pandas==2.3.3",
+    "prometheus-client>=0.23",
+    "psycopg[binary,pool]>=3.3",
+    "pyarrow>=26",
+    "pydantic>=2.14",
+    "pytest>=8",
+    "pyyaml>=6",
+    "requests>=2.32",
+    "scikit-learn==1.10.0",
+    "shap>=0.54",
+    "uvicorn>=0.58",
+    "xgboost==3.5.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+src = ["../.."]
+line-length = 100
+target-version = "py312"

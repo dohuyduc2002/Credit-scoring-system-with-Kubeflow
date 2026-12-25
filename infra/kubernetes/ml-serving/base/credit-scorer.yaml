@@ -1,0 +1,46 @@
+# Loads the champion from the MLflow registry at start-up, so it stays unready until a model has
+# been promoted. After a later promotion, restart it (a new Knative revision) to pick it up.
+apiVersion: serving.kserve.io/v1beta1
+kind: InferenceService
+metadata:
+  name: credit-scorer
+  namespace: credit-serving
+  labels:
+    networking.knative.dev/visibility: cluster-local
+  annotations:
+    serving.kserve.io/deploymentMode: Knative
+spec:
+  predictor:
+    serviceAccountName: credit-scorer
+    minReplicas: 2
+    maxReplicas: 6
+    scaleMetric: concurrency
+    scaleTarget: 20
+    containers:
+      - name: kserve-container
+        image: docker.io/microwave1005/credit-scorer
+        args: ["--model_name=credit-scorer"]
+        ports:
+          - containerPort: 8080
+            protocol: TCP
+        env:
+          - name: MODEL_URI
+            value: models:/credit-underwriting@champion
+          - name: MLFLOW_TRACKING_URI
+            value: http://mlflow.mlflow:5000
+        resources:
+          requests: {cpu: 250m, memory: 768Mi}
+          limits: {cpu: "2", memory: 1536Mi}
+        readinessProbe:
+          httpGet: {path: /v2/models/credit-scorer/ready, port: 8080}
+          periodSeconds: 5
+        livenessProbe:
+          httpGet: {path: /, port: 8080}
+          initialDelaySeconds: 60
+          periodSeconds: 15
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 10001
+          allowPrivilegeEscalation: false
+          capabilities: {drop: [ALL]}
+          seccompProfile: {type: RuntimeDefault}

@@ -1,0 +1,135 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: credit-api
+  namespace: credit-serving
+spec:
+  podSelector:
+    matchLabels: {app: credit-api}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: platform-ingress}
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: credit-agents}
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: data-platform}
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: monitoring}
+      ports:
+        - {protocol: TCP, port: 8000}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: data-platform}
+      ports:
+        - {protocol: TCP, port: 5432}
+    # The scorer is reached through Knative's cluster-local gateway or activator.
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: istio-system}
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: knative-serving}
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: credit-serving}
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: monitoring}
+      ports:
+        - {protocol: TCP, port: 4317}
+---
+# Knative traffic arrives from the activator or the cluster-local gateway.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: credit-scorer
+  namespace: credit-serving
+spec:
+  podSelector:
+    matchLabels: {serving.kserve.io/inferenceservice: credit-scorer}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: knative-serving}
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: istio-system}
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: monitoring}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: mlflow}
+      ports:
+        - {protocol: TCP, port: 5000}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: credit-llm
+  namespace: credit-serving
+spec:
+  podSelector:
+    matchLabels: {serving.kserve.io/inferenceservice: credit-llm}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: knative-serving}
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: istio-system}
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: monitoring}
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: credit-agents}
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kagent}
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: ate-system}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    # The storage initializer downloads the weights from Hugging Face.
+    - ports:
+        - {protocol: TCP, port: 443}
+---
+# Istio's own policies only admit same-namespace and Knative traffic to the gateway that fronts
+# cluster-local services.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-credit-clients-to-local-gateway
+  namespace: istio-system
+spec:
+  podSelector:
+    matchLabels: {app: cluster-local-gateway}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: credit-serving}
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: credit-agents}
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kagent}
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: ate-system}
+      ports:
+        - {protocol: TCP, port: 8080}
