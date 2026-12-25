@@ -1,9 +1,0 @@
-apiVersion: v2
-name: kafka_connect
-description: Kafka connect cluster
-type: application
-version: 0.1.0
-appVersion: "1.0.0"
-maintainers:
-  - email: dohuyduc.work@gmail.com
-    name: ducdh
