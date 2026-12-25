@@ -1,0 +1,295 @@
+"""generation -> warehouse -> model -> features -> scoring -> stream update -> agent review."""
+
+import json
+import threading
+import uuid
+from datetime import UTC, datetime
+from pathlib import Path
+
+import httpx
+import psycopg
+import pytest
+from confluent_kafka import Consumer, Producer, TopicPartition
+from confluent_kafka.admin import AdminClient, NewTopic
+from conftest import KEYS, PROMPTS, TOKEN, free_port
+from fake_agent import PATH, Agent, agent_app
+
+from ai_platform.agents.mcp_call import call_tools
+from ai_platform.agents.review.store import review_id
+from data_platform.streaming import topics
+from data_platform.streaming.codec import Registry
+from tests.streaming import registry as schema_registry
+
+ROOT = Path(__file__).resolve().parents[2]
+SCORE = str(ROOT / "tests/integration/score.py")
+BUREAU = (
+    "bureau_loan_count",
+    "bureau_active_count",
+    "bureau_credit_sum",
+    "bureau_debt_sum",
+    "bureau_overdue_sum",
+    "bureau_days_credit_max",
+)
+PROTECTED = {"code_gender", "name_family_status"}
+ANALYST = {"alice": "analyst-token-alice-0123456789"}
+API = httpx.Client(trust_env=False, timeout=30)
+
+
+def score(platform, **request) -> dict:
+    """The champion's probabilities computed directly, outside the serving path."""
+    return json.loads(platform.run("ML", SCORE, stdin=json.dumps(request)))
+
+
+def predict(platform, applicant: int) -> dict:
+    response = API.post(f"{platform.urls['api']}/v1/predictions/by-id", json={"sk_id_curr": applicant})
+    response.raise_for_status()
+    return response.json()["predictions"][0]
+
+
+def features(platform, applicant: int) -> dict:
+    response = API.get(f"{platform.urls['api']}/v1/features/{applicant}")
+    response.raise_for_status()
+    return response.json()
+
+
+def check_batch_path(platform) -> int:
+    """API features equal gold, API probabilities equal the pipeline on the snapshot rows."""
+    contract = json.loads(platform.run("DATA", "-c", (
+        "import json; from data_platform.contracts import load_contract, FEATURE_CONTRACT;"
+        "print(json.dumps(load_contract(FEATURE_CONTRACT)))")))  # fmt: skip
+    names = [c["name"] for c in contract["columns"] if c["role"] in ("numeric", "categorical")]
+    client = platform.clickhouse()
+    # Labelled and unlabelled applicants, with and without bureau history.
+    sample = [
+        row[0]
+        for where in ("target = 0", "target = 1", "target IS NULL", "bureau_loan_count = 0",
+                      "bureau_overdue_sum = 0 AND bureau_loan_count > 1", "occupation_type IS NULL")
+        for row in client.query(
+            f"SELECT sk_id_curr FROM gold.feat_applicant_credit WHERE {where} ORDER BY sk_id_curr LIMIT 2"
+        ).result_rows
+    ]  # fmt: skip
+    gold = {}
+    for applicant in sample:
+        result = client.query(
+            f"SELECT {', '.join(names)} FROM gold.feat_applicant_credit WHERE sk_id_curr = {applicant}"
+        )
+        gold[applicant] = dict(zip(names, result.result_rows[0], strict=True))
+    direct = score(platform, snapshot=str(platform.snapshot), ids=sample)["probabilities"]
+    for applicant, expected in zip(sample, direct, strict=True):
+        served = features(platform, applicant)
+        assert served["bureau_source"] == "batch"
+        assert served["features"] == gold[applicant], applicant
+        assert predict(platform, applicant)["probability_default"] == pytest.approx(expected, abs=1e-12)
+    return client.query(
+        "SELECT sk_id_curr FROM gold.feat_applicant_credit "
+        "WHERE bureau_overdue_sum = 0 AND bureau_loan_count > 1 ORDER BY sk_id_curr LIMIT 1"
+    ).result_rows[0][0]
+
+
+class Stream:
+    """The broker and schema registry that feed the feature writer and the review worker."""
+
+    def __init__(self, platform, bootstrap: str) -> None:
+        self.platform, self.bootstrap = platform, bootstrap
+        self.server = schema_registry.serve(0)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.registry = Registry(self.url)
+        self.sent = 0
+        admin = AdminClient({"bootstrap.servers": bootstrap})
+        wanted = [NewTopic(t, 1, 1) for t in (topics.FEATURES_TOPIC, topics.ALERTS_TOPIC, topics.DLQ_TOPIC)]
+        for future in admin.create_topics(wanted).values():
+            future.result(20)
+        self.producer = Producer({"bootstrap.servers": bootstrap})
+
+    def send(self, topic: str, schema: str, key: int, record: dict) -> None:
+        self.producer.produce(topic, self.registry.encode(topic, schema, record), str(key).encode())
+        assert self.producer.flush(20) == 0
+
+    def features(self, record: dict) -> None:
+        self.sent += 1
+        self.send(topics.FEATURES_TOPIC, "bureau_features", record["sk_id_curr"], record)
+
+    def writer_caught_up(self) -> bool:
+        consumer = Consumer({"bootstrap.servers": self.bootstrap, "group.id": "feature-writer"})
+        try:
+            partition = TopicPartition(topics.FEATURES_TOPIC, 0)
+            return consumer.committed([partition], timeout=10)[0].offset == self.sent
+        finally:
+            consumer.close()
+
+
+def check_stream_path(platform, stream: Stream, applicant: int) -> dict:
+    """A newer record through the real writer changes features and score; an older lsn does not."""
+    platform.start("writer", "STREAMING", "-m", "data_platform.streaming.writer",
+                   KAFKA_BOOTSTRAP_SERVERS=stream.bootstrap, SCHEMA_REGISTRY_URL=stream.url,
+                   FEAST_SERVER_URL=platform.urls["feast-push"],
+                   HEARTBEAT_FILE=str(platform.directory / "writer.alive"))  # fmt: skip
+    before = features(platform, applicant)
+    changed = {name: before["features"][name] for name in BUREAU}
+    changed |= {"bureau_overdue_sum": 250_000.0, "bureau_debt_sum": 900_000.0, "bureau_active_count": 9.0}
+    record = {"sk_id_curr": applicant, "event_timestamp": datetime.now(UTC), "source_lsn": 200} | changed
+    stream.features(record)
+    after = platform.wait(
+        lambda: (served := features(platform, applicant))["bureau_source"] == "stream" and served,
+        "the pushed values",
+    )
+    assert after["features"] == before["features"] | changed
+    assert after["event_timestamp"] == before["event_timestamp"]
+
+    stream.features(record | {"source_lsn": 100, "event_timestamp": datetime.now(UTC),
+                              "bureau_overdue_sum": 1.0})  # fmt: skip
+    platform.wait(stream.writer_caught_up, "the writer to consume the old record")
+    assert features(platform, applicant) == after
+
+    item = predict(platform, applicant)
+    expected = score(platform, rows=[after["features"]])["probabilities"][0]
+    assert item["probability_default"] == pytest.approx(expected, abs=1e-12)
+    with psycopg.connect(platform.postgres()) as connection:
+        logged = connection.execute(
+            "SELECT features, probability FROM ops.prediction_log WHERE request_id = %s",
+            (item["request_id"],),
+        ).fetchone()
+    assert logged == (after["features"], item["probability_default"])
+    return after
+
+
+@pytest.fixture
+def servers(platform):
+    """RAG ingest and both MCP servers, logged in with the read-only role."""
+    platform.run("AGENTS", "-m", "ai_platform.agents.rag", "ingest")
+    with psycopg.connect(platform.postgres(), autocommit=True) as connection:
+        for script, role, login in (
+            ("rag/reader_role.sql", "credit_agents_reader", "mcp_login"),
+            ("review/writer_role.sql", "credit_agents_reviewer", "review_login"),
+        ):
+            connection.execute((ROOT / "ai_platform/agents" / script).read_text())
+            connection.execute(f"CREATE ROLE {login} LOGIN IN ROLE {role}")
+    urls = {}
+    for name, module in (("credit-mcp", "credit_mcp"), ("insights-mcp", "insights_mcp")):
+        port = free_port()
+        urls[name] = f"http://127.0.0.1:{port}"
+        platform.start(name, "AGENTS", "-m", f"ai_platform.agents.{module}", health=f"{urls[name]}/readyz",
+                       PORT=str(port), MCP_AUTH_TOKEN=TOKEN, APP_DB_USER="mcp_login",
+                       CREDIT_API_URL=platform.urls["api"])  # fmt: skip
+    return urls
+
+
+def check_review(platform, stream: Stream, gateway, served: dict) -> None:
+    """A risk alert becomes a stored review grounded in the API and the corpus; an analyst decides."""
+    applicant = served["sk_id_curr"]
+    review_env = {
+        "APP_DB_USER": "review_login",
+        "EVIDENCE_MCP_URL": gateway.mcp("credit"),
+        "GATEWAY_API_KEY": gateway.keys["REVIEW_SERVICE"],
+        "AGENT_A2A_URL": platform.urls["kagent"],
+        "PROMPTS_DIR": str(PROMPTS),
+        "LLM_MODEL_REVISION": "scripted",
+    }
+    port = free_port()
+    platform.start("worker", "AGENTS", "-m", "ai_platform.agents.review.worker", PORT=str(port),
+                   KAFKA_BOOTSTRAP_SERVERS=stream.bootstrap, SCHEMA_REGISTRY_URL=stream.url,
+                   **review_env)  # fmt: skip
+    alert_id = str(uuid.uuid4())
+    stream.send(topics.ALERTS_TOPIC, "risk_alert", applicant, {
+        "alert_id": alert_id, "sk_id_curr": applicant, "rule": "new_overdue",
+        "observed_value": served["features"]["bureau_overdue_sum"], "threshold": 0.0,
+        "event_timestamp": datetime.now(UTC),
+    })  # fmt: skip
+
+    port = free_port()
+    url = f"http://127.0.0.1:{port}"
+    platform.start("review-api", "AGENTS", "-m", "ai_platform.agents.review.api", health=f"{url}/readyz",
+                   PORT=str(port), REVIEW_ANALYST_TOKENS=json.dumps(ANALYST), **review_env)  # fmt: skip
+    auth = {"Authorization": f"Bearer {ANALYST['alice']}"}
+    path = f"{url}/v1/reviews/{review_id('alert', alert_id)}"
+    row = platform.wait(
+        lambda: (
+            (r := API.get(path, headers=auth)).status_code == 200
+            and r.json()["status"] != "pending"
+            and r.json()
+        ),
+        "the review",
+        90,
+    )
+    assert row["status"] == "complete", row["status_reasons"]
+    evidence, report = row["evidence"], row["report"]
+    visible = {k: v for k, v in served["features"].items() if k not in PROTECTED}
+    assert evidence["features"]["features"] == visible
+    assert evidence["features"]["bureau_source"] == "stream" and evidence["stale"] is False
+    current = predict(platform, applicant)
+    for key in ("probability_default", "decision", "model_version"):
+        assert evidence["score"][key] == current[key]
+    assert row["probability_default"] == current["probability_default"]
+    with psycopg.connect(platform.postgres()) as connection:
+        corpus = {
+            chunk_id: (title, content)
+            for chunk_id, title, content in connection.execute(
+                "SELECT chunk_id, title, content FROM rag.document_chunks"
+            ).fetchall()
+        }
+        logged = connection.execute(
+            "SELECT probability, features FROM ops.prediction_log WHERE request_id = %s",
+            (evidence["score"]["request_id"],),
+        ).fetchone()
+    assert logged == (current["probability_default"], served["features"])
+    assert evidence["passages"] and report["citations"]
+    for passage in evidence["passages"]:
+        assert corpus[passage["chunk_id"]] == (passage["title"], passage["content"])
+    for citation in report["citations"]:
+        assert corpus[citation["chunk_id"]][0] == citation["title"]
+
+    decided = API.post(f"{path}/decision", json={"decision": "decline"}, headers=auth)
+    decided.raise_for_status()
+    stored = API.get(path, headers=auth).json()
+    assert (stored["final_decision"], stored["decided_by"]) == ("decline", "alice")
+
+
+def check_insights(platform, gateway) -> None:
+    """The monitoring tools read what the warehouse published and what the drift job found."""
+    window = ("--window-start", "2020-01-01", "--window-end", "2100-01-01")
+    drift = json.loads(
+        platform.run("ML", "-m", "ai_platform.ml.monitoring", *window, "--min-rows", "5").splitlines()[-1]
+    )
+    assert drift["rows"] >= 5 and drift["report_id"]
+    key = gateway.keys["MONITORING_SPECIALIST"]
+    report, metric = call_tools(gateway.mcp("insights"), key, [
+        ("drift_detection", {}),
+        ("metric_lookup", {"metric_name": "application_count"}),
+    ])  # fmt: skip
+    assert "error" not in report and "error" not in metric, (report, metric)
+    text = json.dumps(report)
+    assert all(name in text for name in drift["drifted_features"])
+    published = platform.clickhouse().query(
+        "SELECT metric_date, metric_value FROM gold.metric_daily WHERE metric_name = 'application_count' "
+        "AND dimension_name = 'all' ORDER BY metric_date DESC LIMIT 1"
+    ).result_rows[0]  # fmt: skip
+    assert str(published[0]) in json.dumps(metric) and str(published[1]) in json.dumps(metric)
+
+
+def check_gateway_metrics(gateway) -> None:
+    text = httpx.get(f"{gateway.stats_url}/metrics", trust_env=False).text
+    requests = [line for line in text.splitlines() if line.startswith("agentgateway_requests_total")]
+    for agent, route in (
+        ("review-service", "credit-mcp"),
+        ("risk-analyst", "credit-mcp"),
+        ("policy-specialist", "credit-mcp"),
+        ("credit-coordinator", "llm"),
+        ("monitoring-specialist", "insights-mcp"),
+    ):
+        assert any(f'agent="{agent}"' in line and route in line for line in requests), (agent, requests)
+
+
+def test_platform_chain(platform, broker, start_gateway, run_server, monkeypatch):  # noqa: F811
+    applicant = check_batch_path(platform)
+    stream = Stream(platform, broker)
+    served = check_stream_path(platform, stream, applicant)
+    gateway = start_gateway()
+    for name, key in KEYS.items():
+        monkeypatch.setenv(f"AGW_KEY_{name}", key)
+    platform.urls["kagent"] = run_server(agent_app(Agent(gateway.url, PROMPTS))) + PATH
+    check_review(platform, stream, gateway, served)
+    check_insights(platform, gateway)
+    check_gateway_metrics(gateway)
+    stream.server.shutdown()
+    stream.server.server_close()

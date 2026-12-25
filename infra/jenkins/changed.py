@@ -13,7 +13,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-COMPONENTS = ("data", "orchestration", "ml", "features", "streaming", "agents", "infra")
+COMPONENTS = ("data", "orchestration", "ml", "features", "streaming", "agents", "integration", "infra")
 IMAGES = {
     "credit-ml": "ai_platform/ml/Dockerfile",
     "credit-scorer": "ai_platform/serving/Dockerfile",
@@ -31,29 +31,30 @@ EVERYTHING = ("versions.yaml", "Makefile", "Jenkinsfile", "pytest.ini")
 # Path prefix -> suites besides "infra", which always runs. The first match wins.
 RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("data_platform/metadata/", ("orchestration",)),
-    ("data_platform/contracts/", ("data", "ml", "features", "streaming")),
+    ("data_platform/contracts/", ("data", "ml", "features", "streaming", "integration")),
     ("data_platform/orchestration/", ("orchestration",)),
     ("data_platform/bi/", ("orchestration",)),
-    ("data_platform/streaming/", ("streaming", "agents", "orchestration")),
-    ("tests/streaming/", ("streaming",)),
+    ("data_platform/streaming/", ("streaming", "agents", "orchestration", "integration")),
+    ("tests/streaming/", ("streaming", "integration")),
     ("infra/kubernetes/streaming/", ("streaming",)),
-    ("data_platform/", ("data", "orchestration", "streaming")),
-    ("tests/data_platform/", ("data", "streaming")),
+    ("data_platform/", ("data", "orchestration", "streaming", "integration")),
+    ("tests/data_platform/", ("data", "streaming", "integration")),
     ("tests/orchestration/", ("orchestration",)),
     ("infra/docker/", ("orchestration", "streaming")),
-    ("ai_platform/agents/", ("agents",)),
-    ("tests/agents/", ("agents",)),
-    ("infra/kubernetes/agents/", ("agents",)),
-    ("infra/kubernetes/agent-gateway/", ("agents",)),
+    ("ai_platform/agents/", ("agents", "integration")),
+    ("tests/agents/", ("agents", "integration")),
+    ("infra/kubernetes/agents/", ("agents", "integration")),
+    ("infra/kubernetes/agent-gateway/", ("agents", "integration")),
     ("infra/helm/kagent/", ("agents",)),
-    ("ai_platform/ml/contract.py", ("ml", "features", "orchestration")),
-    ("ai_platform/ml/", ("ml", "orchestration")),
-    ("ai_platform/features/", ("features", "orchestration")),
-    ("tests/features/", ("features",)),
-    ("ai_platform/serving/", ("ml",)),
-    ("ai_platform/inference/", ("ml",)),
-    ("ai_platform/__init__.py", ("ml", "features", "agents")),
+    ("ai_platform/ml/contract.py", ("ml", "features", "orchestration", "integration")),
+    ("ai_platform/ml/", ("ml", "orchestration", "integration")),
+    ("ai_platform/features/", ("features", "orchestration", "integration")),
+    ("tests/features/", ("features", "integration")),
+    ("ai_platform/serving/", ("ml", "integration")),
+    ("ai_platform/inference/", ("ml", "integration")),
+    ("ai_platform/__init__.py", ("ml", "features", "agents", "integration")),
     ("tests/ml/", ("ml",)),
+    ("tests/integration/", ("integration",)),
 )
 
 

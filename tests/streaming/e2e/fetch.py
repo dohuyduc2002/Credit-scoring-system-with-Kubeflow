@@ -40,10 +40,12 @@ def download(url: str, target: Path) -> Path:
         print(f"downloading {url}")
         part = target.with_suffix(".part")
         for attempt in range(1, 6):
+            # Maven Central throttles shared addresses, per host name: alternate between its two.
+            source = url if attempt % 2 else url.replace("//repo1.maven.org/", "//repo.maven.apache.org/")
             try:
-                urllib.request.urlretrieve(url, part)
+                urllib.request.urlretrieve(source, part)
                 break
-            except urllib.error.HTTPError:  # Maven Central throttles shared addresses
+            except urllib.error.HTTPError:
                 if attempt == 5:
                     raise
                 time.sleep(15 * attempt)

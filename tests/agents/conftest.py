@@ -136,6 +136,7 @@ class FakeCreditApi:
 
     def __init__(self) -> None:
         self.probability = "0.1234567890123456789"
+        self.amt_credit = 450000.0
         self.status = 200
         # Answers "batch" for this many lookups before switching to `bureau_source`.
         self.bureau_source = "batch"
@@ -150,7 +151,7 @@ class FakeCreditApi:
             def do_GET(self):
                 sk_id = int(self.path.rsplit("/", 1)[1])
                 features = {
-                    "amt_credit": 450000.0,
+                    "amt_credit": fake.amt_credit,
                     "code_gender": "F",
                     "name_family_status": "Married",
                     "own_car_age": None,

@@ -1,0 +1,14 @@
+# Everything an image may copy. The rest (git history, secrets, tests, docs) never reaches a build.
+*
+!data_platform
+!ai_platform
+!infra/docker/seed.py
+!infra/jenkins
+**/.env
+**/.venv
+**/__pycache__
+**/.pytest_cache
+**/.coverage
+**/target
+**/logs
+**/mlruns

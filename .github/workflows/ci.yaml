@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        component: [data, orchestration, ml, features, streaming, agents, infra]
+        component: [data, orchestration, ml, features, streaming, agents, integration, infra]
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -34,8 +34,8 @@ jobs:
       - name: Install manifest tools
         run: |
           infra/jenkins/install-tools.sh "$HOME/.local/bin" \
-            ${{ contains(fromJSON('["data", "orchestration", "features", "streaming"]'), matrix.component) && 'clickhouse' || '' }} \
-            ${{ matrix.component == 'agents' && 'agentgateway' || '' }}
+            ${{ contains(fromJSON('["data", "orchestration", "features", "streaming", "integration"]'), matrix.component) && 'clickhouse' || '' }} \
+            ${{ contains(fromJSON('["agents", "integration"]'), matrix.component) && 'agentgateway' || '' }}
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - run: make test-${{ matrix.component }}
 

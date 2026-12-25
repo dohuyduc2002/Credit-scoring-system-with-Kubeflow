@@ -20,9 +20,14 @@ async def mcp_client(url: str, key: str, timeout: float) -> AsyncIterator[Client
 
 def result_data(result: CallToolResult) -> dict:
     """The tool's structured result, or `{"error": {...}}` as the MCP servers report failures."""
-    if not result.is_error:
-        return result.structured_content or {}
     text = result.content[0].text if result.content else ""
+    if not result.is_error:
+        # The text block is the server's JSON as written. agentgateway re-parses structuredContent and can
+        # move a float by one ulp, so evidence read from it would differ from what the Credit API served.
+        try:
+            return json.loads(text)
+        except ValueError:
+            return result.structured_content or {}
     try:
         return {"error": json.loads(text[text.index("{") :])["error"]}
     except (ValueError, KeyError):

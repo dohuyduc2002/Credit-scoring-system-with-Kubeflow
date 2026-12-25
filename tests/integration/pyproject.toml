@@ -1,0 +1,34 @@
+# Environment of the test process only; every component runs as its own process from its own
+# lock file. Usage (from the repository root): tests/integration/test.sh
+[project]
+name = "credit-integration-tests"
+version = "0.1.0"
+requires-python = "==3.12.*"
+dependencies = [
+    "a2a-sdk[http-server]>=1.0",
+    "clickhouse-connect>=0.9",
+    "confluent-kafka>=2.11",
+    "fastapi==0.168.4",
+    "fastavro>=1.11",
+    "httpx>=0.28",
+    "mcp>=2.4,<3",
+    "opentelemetry-api==1.46.2",
+    "opentelemetry-exporter-otlp-proto-grpc==1.46.2",
+    "opentelemetry-sdk==1.46.2",
+    "prometheus-client>=0.23",
+    "psycopg[binary,pool]>=3.3",
+    "pydantic>=2.14",
+    "pytest>=9",
+    "pyyaml>=6",
+    "redis>=5",
+    "starlette>=1.0",
+    "uvicorn>=0.40",
+]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+src = ["../.."]
+line-length = 110
+target-version = "py312"

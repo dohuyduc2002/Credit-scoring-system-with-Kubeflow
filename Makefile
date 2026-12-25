@@ -22,8 +22,8 @@ export CREDIT_VENVS ?= $(HOME)/.cache/credit-venvs
 # For suites that start real servers: a skipped test fails the target.
 NO_SKIPS = 2>&1 | awk '{ print; fflush() } /[0-9]+ skipped/ { found = 1 } END { exit found }'
 
-.PHONY: lint test test-data test-orchestration test-ml test-features test-streaming test-agents test-infra \
-	dbt-parse validate terraform-validate
+.PHONY: lint test test-data test-orchestration test-ml test-features test-streaming test-agents test-integration \
+	test-infra dbt-parse validate terraform-validate images push-images
 
 lint:
 	$(RUFF) check --select E4,E7,E9,F,I --target-version py312 --per-file-ignores 'tests/**:E402' \
@@ -31,7 +31,8 @@ lint:
 	$(SHELLCHECK) infra/install.sh infra/jenkins/install-tools.sh \
 		infra/kubernetes/data-platform/10-databases.sh
 
-test: test-data test-orchestration test-ml test-features test-streaming test-agents test-infra
+test: test-data test-orchestration test-ml test-features test-streaming test-agents test-integration \
+	test-infra
 
 test-data:
 	$(UV) run --locked --project data_platform $(PYTEST_COV) pytest tests/data_platform -rs \
@@ -63,6 +64,10 @@ test-agents: $(STREAMING_E2E_HOME)/.fetched
 	$(UV) run --frozen --project ai_platform/agents $(PYTEST_COV) pytest -c tests/agents/pytest.ini \
 		tests/agents -rs --cov=ai_platform.agents --cov-fail-under=80 $(NO_SKIPS)
 
+# The whole chain, every component in its own environment (tests/integration/README.md).
+test-integration: $(STREAMING_E2E_HOME)/.fetched
+	tests/integration/test.sh -rs $(NO_SKIPS)
+
 test-infra:
 	$(INFRA_PYTEST) tests/infra
 
@@ -71,6 +76,20 @@ dbt-parse:
 
 validate:
 	$(INFRA_PYTEST) tests/infra/test_manifests.py
+
+# Build every image the manifests use, and push them after `docker login`. Jenkins does this for changes.
+REGISTRY ?= docker.io/microwave1005
+TAG ?= 0.1.0
+LIST_IMAGES = PYTHONPATH=infra/jenkins python3 -c \
+	'import changed; print(*(" ".join(i) for i in changed.IMAGES.items()), sep="\n")'
+
+images:
+	$(LIST_IMAGES) | while read -r name file; do \
+		docker build -f "$$file" -t "$(REGISTRY)/$$name:$(TAG)" . || exit 1; \
+	done
+
+push-images:
+	$(LIST_IMAGES) | while read -r name file; do docker push "$(REGISTRY)/$$name:$(TAG)" || exit 1; done
 
 terraform-validate:
 	for dir in $(TERRAFORM_DIRS); do \

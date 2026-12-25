@@ -18,14 +18,14 @@ ALL = list(changed.COMPONENTS)
 @pytest.mark.parametrize(
     ("paths", "components", "images"),
     [
-        (["ai_platform/agents/db.py"], ["agents", "infra"], ["credit-agents", "credit-airflow"]),
-        (["ai_platform/serving/model.py"], ["ml", "infra"], ["credit-scorer", "credit-airflow"]),
-        (["ai_platform/inference/app.py"], ["ml", "infra"], ["credit-api", "credit-airflow"]),
-        (["data_platform/dbt/dbt_project.yml"], ["data", "orchestration", "streaming", "infra"],
+        (["ai_platform/agents/db.py"], ["agents", "integration", "infra"], ["credit-agents", "credit-airflow"]),
+        (["ai_platform/serving/model.py"], ["ml", "integration", "infra"], ["credit-scorer", "credit-airflow"]),
+        (["ai_platform/inference/app.py"], ["ml", "integration", "infra"], ["credit-api", "credit-airflow"]),
+        (["data_platform/dbt/dbt_project.yml"], ["data", "orchestration", "streaming", "integration", "infra"],
          ["credit-airflow", "credit-data-platform", "credit-streaming"]),
-        (["ai_platform/features/server.py"], ["orchestration", "features", "infra"],
+        (["ai_platform/features/server.py"], ["orchestration", "features", "integration", "infra"],
          ["credit-features", "credit-airflow"]),
-        (["data_platform/streaming/flink/job.py"], ["orchestration", "streaming", "agents", "infra"],
+        (["data_platform/streaming/flink/job.py"], ["orchestration", "streaming", "agents", "integration", "infra"],
          ["credit-airflow", "credit-data-platform", "credit-streaming", "credit-flink-job"]),
         (["README.md"], ["infra"], []),
         (["versions.yaml"], ALL, []),
@@ -38,7 +38,8 @@ def test_changes_select_suites_and_images(paths, components, images):
 
 def test_targets_with_real_servers_fail_when_a_test_is_skipped(tmp_path):
     makefile = (ROOT / "Makefile").read_text()
-    for target in ("test-data", "test-orchestration", "test-features", "test-streaming", "test-agents"):
+    for target in ("test-data", "test-orchestration", "test-features", "test-streaming", "test-agents",
+                   "test-integration"):
         recipe = re.search(rf"^{target}:.*\n((?:\t.*\n)+)", makefile, re.MULTILINE)[1]
         assert recipe.rstrip().endswith("$(NO_SKIPS)"), target
     (tmp_path / "Makefile").write_text(

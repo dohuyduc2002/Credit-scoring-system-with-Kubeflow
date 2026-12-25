@@ -59,6 +59,13 @@ def test_calling_a_tool_outside_the_allow_list_is_denied(gateway, credit_api):
     assert score["sk_id_curr"] == 1
 
 
+def test_tool_results_keep_every_digit_of_a_float(gateway, credit_api):
+    credit_api.amt_credit = 15.786447638603697  # re-parsed by the gateway it comes out as ...695
+    lookup = [("feature_lookup", {"sk_id_curr": 1})]
+    [result] = call_tools(gateway.mcp("credit"), KEYS["REVIEW_SERVICE"], lookup)
+    assert result["features"]["amt_credit"] == credit_api.amt_credit
+
+
 def test_model_calls_are_the_coordinators_and_capped(gateway, model):
     assert chat(gateway, "RISK_ANALYST").status_code == 403
     assert chat(gateway, "REVIEW_SERVICE").status_code == 403
