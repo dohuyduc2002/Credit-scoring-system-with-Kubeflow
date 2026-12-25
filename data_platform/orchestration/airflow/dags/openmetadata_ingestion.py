@@ -52,6 +52,12 @@ def require(variable: str) -> None:
 def metadata_cli(name: str, command: str, env: dict[str, str] | None = None) -> None:
     cli = Path(python_for("om")).with_name("metadata")
     workflow = WORKFLOW_DIR / f"{name}.yaml"
+    # Airflow gives tasks an invalid database URL so that they cannot reach its database. The
+    # connector for Airflow imports `airflow`, which stops on that URL, and then uses only REST.
+    env = {
+        **(env or os.environ),
+        "AIRFLOW__DATABASE__SQL_ALCHEMY_CONN": "sqlite:////tmp/unused-airflow.db",
+    }
     subprocess.run([str(cli), command, "-c", str(workflow)], env=env, check=True)
 
 

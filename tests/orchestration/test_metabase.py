@@ -22,6 +22,7 @@ from data_platform.bi.metabase.provision import (
     SPEC_PATH,
     Metabase,
     MetabaseError,
+    ensure_database,
     provision,
     warehouse_details,
 )
@@ -188,3 +189,27 @@ def test_warehouse_connection_comes_from_the_clickhouse_environment(monkeypatch)
         monkeypatch.setenv(name, value)
     monkeypatch.delenv("CLICKHOUSE_PORT", raising=False)
     assert warehouse_details() == WAREHOUSE | {"ssl": False}
+
+
+def test_gold_is_created_before_metabase_connects():
+    """On a new installation dbt has not run yet, and Metabase refuses a missing database."""
+    received = []
+
+    class ClickHouse(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers["Content-Length"])).decode()
+            received.append((body, self.headers["X-ClickHouse-User"]))
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), ClickHouse)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        ensure_database(WAREHOUSE | {"host": "127.0.0.1", "port": server.server_port})
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert received == [("CREATE DATABASE IF NOT EXISTS gold", "bi")]

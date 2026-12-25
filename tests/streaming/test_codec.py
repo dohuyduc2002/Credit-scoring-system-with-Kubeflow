@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import re
 import threading
 from datetime import UTC, datetime
 
@@ -36,6 +38,30 @@ def test_every_contract_schema_is_accepted_by_the_parser(url):
     assert names == ["bureau_features", "bureau_merged", "dead_letter", "risk_alert"]
     for name in names:
         registry._schema(registry.register(name, (SCHEMA_DIR / f"{name}.avsc").read_text()))
+
+
+def test_the_clickhouse_sink_accepts_every_merged_column():
+    """The type rules of clickhouse-kafka-connect 1.7.0 (ClickHouseWriter.validateDataSchema).
+
+    A mismatch does not stop the connector: it sends every record to the dead-letter topic.
+    """
+    ddl = (SCHEMA_DIR.parent / "sql" / "stream.sql").read_text()
+    table = re.search(r"stream\.bureau_merged \((.*?)\n\)", ddl, re.DOTALL)[1]
+    columns = dict(re.findall(r"^\s+(\w+) (.+?),?$", table, re.MULTILINE))
+    accepted = {
+        "Int64": {"int", "long"},
+        "Float64": {"int", "long", "float", "double"},
+        "String": {"string"},
+        "UInt8": {"boolean"},  # an Avro int is 32 bits wide and would be refused
+    }
+    fields = json.loads((SCHEMA_DIR / "bureau_merged.avsc").read_text())["fields"]
+    assert [f["name"] for f in fields] == list(columns)
+    for field in fields:
+        column = columns[field["name"]]
+        types = field["type"] if isinstance(field["type"], list) else [field["type"]]
+        assert ("null" in types) == column.startswith("Nullable("), field["name"]
+        base = column.removeprefix("Nullable(").removesuffix(")")
+        assert set(types) - {"null"} <= accepted[base], field["name"]
 
 
 @pytest.mark.parametrize(

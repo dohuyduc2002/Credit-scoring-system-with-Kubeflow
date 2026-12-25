@@ -303,6 +303,7 @@ def test_catalog_dag_produces_dbt_artifacts_before_ingesting_them(
         f"#!{sys.executable}\n"
         "import json, os, pathlib, sys\n"
         "record = {'argv': sys.argv[1:]}\n"
+        "record['airflow_db'] = os.environ.get('AIRFLOW__DATABASE__SQL_ALCHEMY_CONN')\n"
         "artifacts = os.environ.get('DBT_ARTIFACTS_DIR')\n"
         "if artifacts and sys.argv[-1].endswith('dbt.yaml'):\n"
         "    root = pathlib.Path(artifacts)\n"
@@ -327,6 +328,9 @@ def test_catalog_dag_produces_dbt_artifacts_before_ingesting_them(
     [dbt] = [r for r in records if "statuses" in r]
     assert dbt["statuses"] == ["pass"]
     assert dbt["catalog"] > 10
+    # The Airflow connector imports `airflow`, which needs a URL that SQLAlchemy can parse.
+    [airflow] = [r for r in records if r["argv"][-1].endswith("airflow.yaml")]
+    assert airflow["airflow_db"].startswith("sqlite:///")
     order = [Path(r["argv"][-1]).stem for r in records]
     assert order[:2] == ["clickhouse_metadata", "app_postgres_metadata"]
     assert order.index("dbt") < order.index("clickhouse_lineage")

@@ -163,12 +163,24 @@ def warehouse_details() -> dict[str, Any]:
     }
 
 
+def ensure_database(warehouse: dict[str, Any]) -> None:
+    """Metabase refuses a connection to a missing database, and dbt creates gold on its first run."""
+    request = urllib.request.Request(
+        f"http://{warehouse['host']}:{warehouse['port']}/",
+        f"CREATE DATABASE IF NOT EXISTS {warehouse['dbname']}".encode(),
+        {"X-ClickHouse-User": warehouse["user"], "X-ClickHouse-Key": warehouse["password"]},
+    )
+    urllib.request.urlopen(request, timeout=30).close()
+
+
 def main() -> None:
     env = os.environ
+    warehouse = warehouse_details()
+    ensure_database(warehouse)
     client = Metabase(env["METABASE_URL"])
     client.wait_until_healthy()
     client.sign_in(env["METABASE_ADMIN_EMAIL"], env["METABASE_ADMIN_PASSWORD"])
-    dashboard_id = provision(client, yaml.safe_load(SPEC_PATH.read_text()), warehouse_details())
+    dashboard_id = provision(client, yaml.safe_load(SPEC_PATH.read_text()), warehouse)
     print(json.dumps({"dashboard_id": dashboard_id}))
 
 

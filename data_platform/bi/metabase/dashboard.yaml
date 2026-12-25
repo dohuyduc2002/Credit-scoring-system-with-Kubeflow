@@ -1,5 +1,6 @@
 # Metric values come from gold.metric_daily (defined in MetricFlow, published by publish-metrics);
-# gold.obt_application_risk only supplies portfolio drill-downs that are plain counts. stream.bureau_merged only shows how fresh the stream is. ClickHouse SQL.
+# gold.obt_application_risk only supplies portfolio drill-downs that are plain counts, and
+# stream.bureau_merged only shows how fresh the stream is. ClickHouse SQL.
 database: Credit warehouse
 collection:
   name: Credit risk
@@ -7,6 +8,7 @@ collection:
 dashboard:
   name: Credit portfolio
   description: Application volume, exposure and repayment risk.
+# Metabase cuts SQL results at 2,000 rows, so daily series show three years.
 # position: [row, column, width, height] on the 24-column grid.
 questions:
   - name: Applications
@@ -38,7 +40,7 @@ questions:
       WHERE metric_name = 'application_count' AND dimension_name = 'name_contract_type'
       GROUP BY 1, 2
       ORDER BY 1, 2
-  - name: Cumulative credit applied for
+  - name: Cumulative credit applied for, last 3 years
     display: line
     position: [3, 12, 12, 6]
     visualization_settings:
@@ -48,8 +50,10 @@ questions:
       SELECT metric_date, metric_value AS cumulative_credit_amount
       FROM gold.metric_daily
       WHERE metric_name = 'cumulative_credit_amount' AND dimension_name = 'all'
+        AND metric_date > (SELECT max(metric_date) - INTERVAL 3 YEAR FROM gold.metric_daily
+                           WHERE metric_name = 'cumulative_credit_amount')
       ORDER BY metric_date
-  - name: Daily default rate
+  - name: Daily default rate, last 3 years
     display: line
     position: [9, 0, 12, 6]
     visualization_settings:
@@ -59,8 +63,10 @@ questions:
       SELECT metric_date, metric_value AS default_rate
       FROM gold.metric_daily
       WHERE metric_name = 'default_rate' AND dimension_name = 'all'
+        AND metric_date > (SELECT max(metric_date) - INTERVAL 3 YEAR FROM gold.metric_daily
+                           WHERE metric_name = 'default_rate')
       ORDER BY metric_date
-  - name: Daily late payment rate
+  - name: Daily late payment rate, last 3 years
     display: line
     position: [9, 12, 12, 6]
     visualization_settings:
@@ -70,6 +76,8 @@ questions:
       SELECT metric_date, metric_value AS late_payment_rate
       FROM gold.metric_daily
       WHERE metric_name = 'late_payment_rate' AND dimension_name = 'all'
+        AND metric_date > (SELECT max(metric_date) - INTERVAL 3 YEAR FROM gold.metric_daily
+                           WHERE metric_name = 'late_payment_rate')
       ORDER BY metric_date
   - name: Applications by income type
     display: row

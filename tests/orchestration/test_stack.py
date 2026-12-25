@@ -56,6 +56,26 @@ def test_long_running_services_have_healthchecks(stack):
             assert service.get("healthcheck"), name
 
 
+def test_healthchecks_only_use_programs_their_image_has(stack):
+    """Found by running the stack: these images dropped the shell and curl."""
+    assert stack["clickhouse"]["healthcheck"]["test"][:2] == ["CMD", "clickhouse-client"]
+    assert "curl" not in str(stack["schema-registry"]["healthcheck"]["test"])
+
+
+def test_the_flink_job_is_submitted_with_the_cluster_configuration(stack):
+    """Skipping the image's entrypoint loses FLINK_PROPERTIES: no checkpoint runs, and the
+    exactly-once sinks never commit."""
+    assert not stack["flink-job"].get("entrypoint")
+    properties = stack["flink-job"]["environment"]["FLINK_PROPERTIES"]
+    assert "execution.checkpointing.interval" in properties
+
+
+def test_mlflow_names_the_driver_its_image_installs(stack):
+    [uri] = [a for a in stack["mlflow"]["command"] if a.startswith("--backend-store-uri=")]
+    assert uri.startswith("--backend-store-uri=postgresql+psycopg2://")
+    assert "psycopg2-binary" in (DOCKER / "mlflow.Dockerfile").read_text()
+
+
 def test_ports_are_only_published_on_loopback(stack):
     for name, service in stack.items():
         for port in service.get("ports", []):

@@ -107,7 +107,7 @@ def _merged(bureau: dict, months: int, status: str | None, lsn: int, ts_us: int,
         "status": status,
         "updated": updated,
         "source_lsn": lsn,
-        "is_deleted": int(deleted),
+        "is_deleted": deleted,
     }
     return "merged", record
 

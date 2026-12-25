@@ -143,7 +143,8 @@ services:
         aliases: [clickhouse.data-platform]
     ports: ["127.0.0.1:8123:8123"]
     healthcheck:
-      test: ["CMD-SHELL", 'clickhouse-client --user "$$CLICKHOUSE_USER" --password "$$CLICKHOUSE_PASSWORD" -q "SELECT 1"']
+      # The image has no shell; the client reads CLICKHOUSE_USER and CLICKHOUSE_PASSWORD itself.
+      test: ["CMD", "clickhouse-client", "-q", "SELECT 1"]
       interval: 5s
       retries: 30
 
@@ -214,7 +215,9 @@ services:
     entrypoint: ["/bin/sh", "-ec"]
     command:
       - |
+        existing=$$(echo s3.bucket.list | weed shell -master=seaweedfs:9333)
         for bucket in credit-lake mlflow; do
+          echo "$$existing" | grep -qE "^ *$$bucket[[:space:]]" && continue
           echo "s3.bucket.create -name $$bucket" | weed shell -master=seaweedfs:9333
         done
     depends_on:
@@ -292,7 +295,7 @@ services:
       - server
       - --host=0.0.0.0
       - --port=5000
-      - --backend-store-uri=postgresql://${APP_DB_USER}:${APP_DB_PASSWORD}@app-postgres:5432/mlflow
+      - --backend-store-uri=postgresql+psycopg2://${APP_DB_USER}:${APP_DB_PASSWORD}@app-postgres:5432/mlflow
       - --artifacts-destination=s3://mlflow
     ports: ["127.0.0.1:5000:5000"]
     healthcheck:
@@ -458,7 +461,12 @@ services:
       default:
         aliases: [schema-registry.kafka]
     healthcheck:
-      test: ["CMD", "curl", "--fail", "http://localhost:8081/subjects"]
+      # The image has neither curl nor wget.
+      test:
+        - CMD
+        - bash
+        - -c
+        - exec 3<>/dev/tcp/localhost/8081; printf 'GET /subjects HTTP/1.0\r\n\r\n' >&3; read -r _ code _ <&3; [ "$$code" = 200 ]
       interval: 10s
       retries: 30
     depends_on:
@@ -548,8 +556,11 @@ services:
 
   flink-job:
     <<: *flink
-    entrypoint: ["/bin/bash", "-ec"]
+    # Through the image's entrypoint, which writes FLINK_PROPERTIES: the checkpoint settings are
+    # read by the client that submits the job, and exactly-once output waits for checkpoints.
     command:
+      - /bin/bash
+      - -ec
       - |
         if ! flink list -m flink-jobmanager:8081 -r | grep -q bureau-merge; then
           flink run -m flink-jobmanager:8081 -d -pyclientexec /opt/venv/bin/python \

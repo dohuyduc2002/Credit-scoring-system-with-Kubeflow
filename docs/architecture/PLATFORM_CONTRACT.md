@@ -19,7 +19,7 @@ Names, schemas and interfaces shared between components. Change this file first,
 | `ai_platform/serving` | KServe predictor |
 | `ai_platform/inference` | Credit API (FastAPI) |
 | `ai_platform/agents` | MCP tool servers, RAG, prompts |
-| `infra/{docker,helm,kubernetes,kubeflow,terraform}` | deployment |
+| `infra/{docker,helm,jenkins,kubernetes,kubeflow,terraform}` | deployment |
 | `tests/{data_platform,orchestration,ml,agents,infra}` | tests |
 
 Each Python component has its own `pyproject.toml` and `uv.lock` (Python 3.12). Versions come from `versions.yaml`.
@@ -100,13 +100,19 @@ Kafka (Strimzi, namespace `kafka`, bootstrap `credit-kafka-kafka-bootstrap.kafka
 | `credit.bureau-merged` | `sk_id_bureau, months_balance` | Flink -> ClickHouse sink connector (`stream.bureau_merged`) |
 | `credit.bureau-features` | `sk_id_curr` | Flink -> feature-writer |
 | `credit.risk-alerts` | `sk_id_curr` | Flink -> credit-review worker |
-| `credit.dlq` | source key | records that cannot be processed, with the reason (Avro `dead_letter`) |
+| `credit.dlq` | source key | records Flink cannot process, with the reason (Avro `dead_letter`), and records the ClickHouse sink rejects, with the reason in the headers |
 
 - `credit.bureau-features`: `sk_id_curr, event_timestamp, source_lsn` and the six contract features `bureau_loan_count,
   bureau_active_count, bureau_credit_sum, bureau_debt_sum, bureau_overdue_sum, bureau_days_credit_max`, defined exactly
   as in the dbt model.
 - `credit.risk-alerts`: `alert_id (uuid5 of rule + key + source_lsn), sk_id_curr, rule, observed_value, threshold,
   event_timestamp`. Rules: `new_overdue` (overdue sum rises from 0), `severe_delinquency` (monthly status 3, 4 or 5).
+- `credit.bureau-merged`: the message key is `sk_id_bureau|months_balance`; `is_deleted` is a boolean, because the sink
+  connector refuses an Avro int for a `UInt8` column.
+- `source_lsn` strictly increases per applicant in `credit.bureau-features`: `max(lsn, previous + 1)`.
+- `stream.bureau_features.pushed_timestamp` is when the feature writer pushed the row to Feast.
+- Rows read by Debezium's first snapshot raise no alerts: they are history, not changes.
+- Debezium's heartbeat topic is `__debezium-heartbeat.homecredit`.
 - Delivery is at least once; consumers are idempotent (upsert by key, ignore an older `source_lsn`). Deletes and updates in
   the source are honoured. Offsets are committed only after the store accepted the batch.
 
