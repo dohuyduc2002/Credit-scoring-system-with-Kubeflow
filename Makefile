@@ -26,13 +26,13 @@ NO_SKIPS = 2>&1 | awk '{ print; fflush() } /[0-9]+ skipped/ { found = 1 } END { 
 DBT_PACKAGES := data_platform/dbt/dbt_packages/dbt_context_engineering/dbt_project.yml
 
 .PHONY: lint test test-data test-orchestration test-ml test-features test-streaming test-agents test-analytics \
-	test-integration test-infra smoke-agents smoke-platform dbt-parse validate terraform-validate images push-images
+	test-integration test-infra jenkins-check smoke-agents smoke-platform dbt-parse validate terraform-validate images push-images
 
 lint:
 	$(RUFF) check --select E4,E7,E9,F,I --target-version py312 --per-file-ignores 'tests/**:E402' \
 		--extend-exclude infra/kubeflow/manifests ai_platform data_platform infra tests scripts
 	$(SHELLCHECK) infra/install.sh infra/jenkins/install-tools.sh tests/cluster/agent_smoke.sh \
-		tests/cluster/platform_smoke.sh tests/cluster/lib.sh \
+		tests/cluster/platform_smoke.sh tests/cluster/lib.sh tests/jenkins/check.sh \
 		infra/kubernetes/data-platform/10-databases.sh
 
 test: test-data test-orchestration test-ml test-features test-streaming test-agents test-analytics \
@@ -41,6 +41,10 @@ test: test-data test-orchestration test-ml test-features test-streaming test-age
 # One kagent turn on a throwaway kind cluster; needs Docker on a cgroup v2 host.
 smoke-agents:
 	tests/cluster/agent_smoke.sh
+
+# The Jenkins images, the Jenkinsfile and the suites inside the agent image; needs Docker.
+jenkins-check:
+	tests/jenkins/check.sh
 
 # make smoke-platform PART=kubeflow|monitoring|openmetadata
 smoke-platform:
