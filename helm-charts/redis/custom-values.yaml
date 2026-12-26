@@ -1,0 +1,32 @@
+architecture: standalone
+
+image:
+  registry: docker.io
+  repository: redis
+  tag: 8.2.1-bookworm
+  
+auth:
+  enabled: true
+  sentinel: false
+  password: "huyduc2002"
+  
+master:
+  resourcesPreset: "none"
+  resources:
+    requests:
+      cpu: 1
+      memory: 512Mi
+    limits:
+      cpu: 1
+      memory: 2Gi
+
+replica:
+  replicaCount: 1
+  resourcesPreset: "none"
+  resources:
+    requests:
+      cpu: 1
+      memory: 512Mi
+    limits:
+      cpu: 2
+      memory: 4Gi

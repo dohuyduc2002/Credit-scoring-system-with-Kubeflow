@@ -1,0 +1,3 @@
+feast[spark,redis]==0.47.0
+minio>=7.0.0
+psycopg2-binary>2.9.0

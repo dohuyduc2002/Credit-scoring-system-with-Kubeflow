@@ -6,7 +6,7 @@ An platform for Data Science team to build and serve ML model using multi cloud 
 **Disclaimer**: This is a version 1.2 of this project, I will keep updating this project to make it more complete and useful.
 
 ## To-Do
-- [ ] Implement Data Ingestion, Data Quality check, Data Lake, Data Warehouse, and Data Pipeline in AKS
+- [ ] Implement Data Ingestion, Data Quality check, Data Lake, Data Warehouse, and Data Pipeline
 - [ ] Implement Kafka, Flink and Spark for Data Pipeline
 - [ ] Implement online and offline feature store
 
@@ -27,7 +27,6 @@ An platform for Data Science team to build and serve ML model using multi cloud 
       - [Slack](#slack)
       - [Kubeflow](#kubeflow)
       - [Ingress controller](#ingress-controller)
-      - [Minio](#minio)
       - [MLflow](#mlflow)
       - [Prometheus and Grafana](#prometheus-and-grafana)
       - [Evidently](#evidently)
@@ -52,7 +51,6 @@ Root
 ├── helm-charts                         *  Helm charts for deploying components in this project      
 │   ├── api                             *  Custom Helm chart for the API component                
 │   ├── jaeger                          *  Custom Helm chart for Jaeger               
-│   ├── minio                           *  Custom Helm chart for MinIO
 │   ├── mlflow                          *  Custom Helm chart for MLflow
 │   ├── monitoring                      *  Custom Helm chart for Prometheus and Grafana
 │   └── evidently                       *  Custom Helm chart for Evidently
@@ -89,9 +87,6 @@ mkdir -p data
 gdown --folder "https://drive.google.com/drive/folders/1HCoHY7N0GGCIqFouF3mx9cVKY35Z-p44?usp=drive_link" -O ./data
 ```
 
-After that, the data is upload to Minio bucket `sample-data` in Minio deployment, to deploy and upload data to Minio, navigate to this section [Minio](#minio)
-
-![Minio bucket](media/minio_bucket.png)
 
 #### 1. Data Ingestion (Under implementation)
 ##### 1.1 Data Ingestion
@@ -255,7 +250,7 @@ docker push microwave1005/scipy-img:latest
 ```
 
 #### Ingress controller
-I'm using Nginx ingress controller to expose all services in this project to the internet which you can access services by domain name. In this case, I'm setting `proxy-body-size` to `5120G` to allow large file upload to Minio. I'm also set proxy timeout to `600` seconds to allow long running request in `GET` method in Evidently in the `api` for monitoring data drift.
+I'm using Nginx ingress controller to expose all services in this project to the internet which you can access services by domain name. In this case, I'm setting `proxy-body-size` to `5120G` to allow large file upload. I'm also set proxy timeout to `600` seconds to allow long running request in `GET` method in Evidently in the `api` for monitoring data drift.
 ```bash
 helm repo add ingress-nginx https://kubernetes.github.io/ingress-nginx
 
@@ -283,8 +278,6 @@ sudo nano /etc/hosts
 
 <EXTERNAL-IP-NGINX> mlflow.ducdh.com
 <EXTERNAL-IP-NGINX> api.ducdh.com
-<EXTERNAL-IP-NGINX> minio.ducdh.com
-<EXTERNAL-IP-NGINX> console.minio.ducdh.com
 <EXTERNAL-IP-NGINX> prometheus.ducdh.com
 <EXTERNAL-IP-NGINX> grafana.ducdh.com
 <EXTERNAL-IP-NGINX> app.ducdh.com
@@ -295,7 +288,7 @@ Im using Minio helm chart to deploy Minio in this project. You can find the helm
 
 ```bash
 
-helm install minio ./helm-charts/minio \
+helm install minio minio/minio \
   --namespace minio \
   --create-namespace \
   --set mode=standalone \
@@ -324,10 +317,13 @@ After that, you can push data to Minio using the following command:
 ```bash
 
 mc alias set localMinio http://minio.ducdh.com minio minio123
-mc mb localMinio/sample-data
+mc mb localMinio/feast
 mc mb localMinio/mlflow
+mc mb localMinio/sample-data
+mc mb localMinio/stream-bucket
+mc mb localMinio/flink-data
 
-mc cp --recursive ./data localMinio/sample-data
+mc cp --recursive ./data/ localMinio/sample-data
 mc ls --recursive localMinio/sample-data
 ```
 
@@ -336,8 +332,9 @@ In this repo, I'm using Mlflow as model registry and tracking experiment. The Ml
 
 First, we initialize Postgres database for MLflow backend store.
 ```bash
-k create ns mlflow
-k apply -f helm-charts/mlflow//postgres/postgres.yaml
+k create ns database
+
+k apply -f k8s/postgres/
 ```
 
 Then install Mlflow using helm chart
@@ -346,29 +343,7 @@ helm repo add community-charts https://community-charts.github.io/helm-charts
 
 helm install mlflow community-charts/mlflow \
   --namespace mlflow \
-  --set ingress.enabled=false \
-  -f helm-charts/mlflow/custom-values.yaml
-```
-I'm using Postgres as backend store and Minio as artifact store. This can be configure using this cmd
-
-```bash
-kubectl create secret generic gcs-credentials \
-  --namespace mlflow \
-  --from-file=key.json=gcp-key.json
-```
-
-```bash
-helm upgrade --install mlflow community-charts/mlflow \
-  --namespace mlflow \
-  --reuse-values \
-  --set backendStore.databaseMigration=true \
-  --set backendStore.postgres.enabled=true \
-  --set backendStore.postgres.host=postgres-service \
-  --set backendStore.postgres.port=5432 \
-  --set backendStore.postgres.database=postgres \
-  --set backendStore.postgres.user=postgres \
-  --set backendStore.postgres.password=postgres \
-  --set artifactRoot.proxiedArtifactStorage=true \
+  --create-namespace \
   -f helm-charts/mlflow/custom-values.yaml
 ```
 
@@ -429,7 +404,7 @@ helm install jaeger jaegertracing/jaeger \
 ![Jaeger](media/jaeger.png)
 
 ### API Endpoint
-In the endpoint API, the application is pulling model from Mlflow artifact storage which is under Minio bucket `mlflow` from Minio deployment in `minio` namespace. The model joblib is stored in `mlpipeline` bucket from Minio under `kubeflow` namespace. This app consist 2 POST method, one is raw prediction which used to predict new customer which is not in the existed database. The 2nd one is predict by id which customer is already existed in the database. I'm also collecting prediction log using OpenTelemetry Instrument and send it back to Prometheus via `service-monitor.yaml` deployment from Prometheus CRD. The metrics dashboard is created in Grafana throguh a configmap that created above. In my api helm chart, I used `microwave1005/prediction-api:latest` as the default image. The other version is also build to revert when necessary. First, due to my api need to use Minio to pull artifact, you need to create a namespace for the API and then create a secret for Minio credentials. 
+In the endpoint API, the application is pulling model from Mlflow artifact storage which is under GCS bucket `mlflow` from Minio deployment in `minio` namespace. The model joblib is stored in `mlpipeline` bucket from GCS under `kubeflow` namespace. This app consist 2 POST method, one is raw prediction which used to predict new customer which is not in the existed database. The 2nd one is predict by id which customer is already existed in the database. I'm also collecting prediction log using OpenTelemetry Instrument and send it back to Prometheus via `service-monitor.yaml` deployment from Prometheus CRD. The metrics dashboard is created in Grafana throguh a configmap that created above. In my api helm chart, I used `microwave1005/prediction-api:latest` as the default image. The other version is also build to revert when necessary. First, due to my api need to use GCS to pull artifact, you need to create a namespace for the API and then create a secret for Minio credentials. 
 
 
 ```bash
@@ -464,7 +439,7 @@ docker build \
   -t microwave1005/kfp_run_image:0.1 \
   -f dockerfiles/Dockerfile.kfp_run_image \
   .
-docker push microwave1005/kfp_run_image:latest
+# docker push microwave1005/kfp_run_image:latest
 docker push microwave1005/kfp_run_image:0.1
 ```
 
@@ -477,13 +452,13 @@ kfp component build \
   --build-image \
   --platform linux/amd64 \
   --push-image \
-  src/model_pipeline/scripts/ 
+  src/pipeline/model_pipeline/scripts/ 
 ```
 Next, compile the pipeline into yaml file
 ```bash
 kfp dsl compile \
-  --py src/model_pipeline/pipeline.py \
-  --output src/model_pipeline/pipeline.yaml
+  --py src/pipeline/model_pipeline/pipeline.py \
+  --output src/pipeline/model_pipeline/pipeline.yaml
 ```
 Then, navigate to [Jenkins](#jenkins) to run the Kubeflow pipeline in CICD. 
 ### Katib
@@ -522,7 +497,6 @@ I'm mapping istio and nginx external IP to the VM so you can access Kubeflow, Ml
 ```yaml
   # CHANGE THIS TO YOUR ISTIO AND NGINX EXTERNAL IP
   - echo "35.192.103.219 kubeflow.ducdh.com" >> /etc/hosts
-  - echo "35.239.155.17 minio.ducdh.com" >> /etc/hosts
   - echo "35.239.155.17 mlflow.ducdh.com" >> /etc/hosts
 
 ```
@@ -618,7 +592,7 @@ To allow my CICD pipeline to build docker, using helm upgrade in gke cluster, yo
 - Docker Commons
 - Docker Pipeline
 - Docker API
-- Kubenetes
+- Kubernetes
 - Kubernetes Client API
 - Kubernetes CLI
 - Google Kubernetes Engine
@@ -630,18 +604,10 @@ First, you have to prepare your Service account json, in the [Create GCP service
 
 vid...
 
-This will only allow Jenkins controller which is on Azure VM to access GKE cluster, the following step will guide you to add GCP service account key to allow Jenkins agent to `helm upgrade` or `kubectl` commands to GKE cluster. Due to the VM is running outside GCP, you have to add GCP SA key to the namespace that Jenkins agent is running in to authenticate to GKE cluster. [Refer to this guide](https://cloud.google.com/kubernetes-engine/docs/how-to/api-server-authentication#applications_in_other_environments). In the Jenkinsfile, I have created an inline yaml script to configure the Jenkins agent to use the GCP service account key to authenticate to GKE cluster. This is done by creating a Kubernetes secret in the `api` namespace 
-
-```bash
-k create secret generic gcp-key \
-  --from-file=gcp-key.json=gcp-key.json \
-  -n api
-```
+This will only allow Jenkins controller which is on Azure VM to access GKE cluster, the following step will guide you to add GCP service account key to allow Jenkins agent to `helm upgrade` or `kubectl` commands to GKE cluster. Due to the VM is running outside GCP, you have to add GCP SA key to the namespace that Jenkins agent is running in to authenticate to GKE cluster. [Refer to this guide](https://cloud.google.com/kubernetes-engine/docs/how-to/api-server-authentication#applications_in_other_environments). In the Jenkinsfile, I have created an inline yaml script to configure the Jenkins agent to use the GCP service account key to authenticate to GKE cluster. This is done by creating a Kubernetes secret in the `api` namespace
 
 d. Adding Dockerhub, Github, Minio and Kubeflow credentials
 We will add these credentials to Jenkins with `username with password`. For Dockerhub, Github, you need to create your secret key, you can following this video. For Minio, Kubeflow, since we already have these creadentials in the initial setup we add it alongside with Dockerhub and Github.
-
-vid ...
 
 e. Testing cicd
 My cicd pipeline consist of 9 stages:
