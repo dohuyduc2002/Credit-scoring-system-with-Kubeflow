@@ -61,8 +61,10 @@ monitoring_crds() {
   local kind release
   release="https://raw.githubusercontent.com/prometheus-operator/prometheus-operator/v$(version prometheus_operator_crds)"
   for kind in servicemonitors podmonitors prometheusrules; do
-    kubectl apply --server-side -f \
-      "$release/example/prometheus-operator-crd/monitoring.coreos.com_$kind.yaml"
+    # kubectl gives up on the first 503 of the file host; curl tries again.
+    curl -fsSL --retry 5 --retry-all-errors \
+      "$release/example/prometheus-operator-crd/monitoring.coreos.com_$kind.yaml" |
+      kubectl apply --server-side -f -
   done
 }
 
