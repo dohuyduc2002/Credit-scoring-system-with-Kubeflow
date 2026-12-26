@@ -266,7 +266,7 @@ not, now fixed and covered by tests.
 | Model | trained and promoted through MLflow, served by KServe, and `credit-api` scored an applicant with features from Feast |
 | Analytics agent | six questions went to published Metabase dashboards, with a scripted model behind Bifrost |
 | Streaming | on one Kafka broker, the 3,344 rows of the merged table matched the source database after a replay |
-| Airflow | the six DAGs load without import errors; no DAG run was done on the cluster |
+| Airflow | the six DAGs load without import errors. `dp1`, `dp2` (59 tasks, each dbt model and test in its own pod) and `dp3` succeeded, chained by asset events, on a trial image holding only the `data` and `features` environments. The other three DAGs were not run on the cluster |
 | kagent | control plane, custom resources and the three specialists' tool discovery work; **no agent turn ran** (see below) |
 
 Not yet run: a multi-node or managed cluster, OpenMetadata and monitoring on a cluster, Kubeflow Pipelines and the rest
