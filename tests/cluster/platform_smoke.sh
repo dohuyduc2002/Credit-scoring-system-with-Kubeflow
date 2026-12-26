@@ -10,6 +10,9 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 part=${1:?monitoring or openmetadata}
 CLUSTER="credit-$part"
 
+# The secrets step wants Kubeflow's sign-in hash even where nobody signs in.
+export DEX_USER_PASSWORD_HASH=unused-in-this-test
+
 new_cluster
 case $part in
   monitoring)

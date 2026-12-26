@@ -37,7 +37,8 @@ image() {
 }
 
 # job <name> <image> <script> [secret]: run a bash script in data-platform with the platform's
-# settings; the secret, when given, overrides them.
+# settings; the secret, when given, overrides them. The jobs stand in for Airflow tasks, so they
+# carry the label NetworkPolicies admit those by.
 # The service account is the one Airflow's retraining tasks use, which may submit pipeline runs.
 job() {
   say "job $1"
@@ -49,7 +50,7 @@ spec:
   backoffLimit: 0
   template:
     metadata:
-      labels: {app: $1}
+      labels: {app: $1, tier: airflow}
     spec:
       restartPolicy: Never
       serviceAccountName: airflow-worker
