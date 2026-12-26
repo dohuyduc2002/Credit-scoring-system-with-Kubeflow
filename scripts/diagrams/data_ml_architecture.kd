@@ -2,7 +2,7 @@
 # Node names are "title|line|line". `ref` says where the node is defined; tests/infra/test_diagrams.py
 # checks every one, so the picture cannot drift from the repository.
 # Arrows follow the data through the pipelines; on the request path and between services they point from the
-# caller (client to gateway to credit-api to credit-scorer and feast-server). Streaming: streaming_architecture.kd.
+# caller (client to gateway to transformer to predictor and feast-server). Streaming: streaming_architecture.kd.
 x-style:
   namespace: &namespace
     type: diagrams.k8s.group.Namespace
@@ -39,6 +39,7 @@ diagram:
       <<: *namespace
       name: "data-platform: Feast"
       nodes:
+        writer: {name: "feature-writer|CDC, Kafka, Flink", type: diagrams.k8s.compute.Deployment, ref: "k8s:Deployment/feature-writer"}
         redis: {name: "feast-redis|online store", type: diagrams.onprem.inmemory.Redis, ref: "k8s:StatefulSet/feast-redis"}
         feast: {name: "feast-server|read only", type: diagrams.k8s.compute.Deployment, ref: "k8s:Deployment/feast-server"}
     drift:
@@ -69,8 +70,8 @@ diagram:
       <<: *namespace
       name: credit-serving
       nodes:
-        scorer: {name: "credit-scorer|KServe InferenceService", icon: docs/architecture/diagrams/icons/kserve.png, ref: "k8s:InferenceService/credit-scorer"}
-        api: {name: "credit-api|FastAPI", type: diagrams.k8s.compute.Deployment, ref: "k8s:Deployment/credit-api"}
+        predictor: {name: "predictor|credit-scorer, KServe", icon: docs/architecture/diagrams/icons/kserve.png, ref: "k8s:InferenceService/credit-scorer"}
+        transformer: {name: "transformer|credit-scorer, KServe", icon: docs/architecture/diagrams/icons/kserve.png, ref: "k8s:InferenceService/credit-scorer"}
     ingress:
       <<: *namespace
       name: platform-ingress
@@ -80,7 +81,7 @@ diagram:
       <<: *namespace
       name: monitoring
       nodes:
-        prometheus: {name: "Prometheus|scrapes credit-api|and other services", type: diagrams.onprem.monitoring.Prometheus, ref: "helm:kube-prometheus-stack"}
+        prometheus: {name: "Prometheus|scrapes credit-scorer|and other services", type: diagrams.onprem.monitoring.Prometheus, ref: "helm:kube-prometheus-stack"}
         grafana: {name: "Grafana", type: diagrams.onprem.monitoring.Grafana, ref: "helm:kube-prometheus-stack"}
         otel: {name: "otel-collector|OTLP from services", icon: docs/architecture/diagrams/icons/opentelemetry.png, ref: "helm:otel-collector"}
         jaeger: {name: "Jaeger", type: diagrams.onprem.tracing.Jaeger, ref: "helm:jaeger"}
@@ -95,7 +96,8 @@ diagram:
     - {from: data.dp2, to: data.gold, label: "build, test", color: "#1F6FEB"}
     - {from: data.gold, to: data.metabase, label: SQL, color: "#1F6FEB"}
     - {from: data.gold, to: data.metrics, label: "publish-serving", color: "#1F6FEB"}
-    - {from: data.gold, to: online.redis, label: "Feast materialize", color: "#1F6FEB"}
+    - {from: data.gold, to: online.redis, label: "materialize history", color: "#1F6FEB"}
+    - {from: online.writer, to: online.redis, label: "push application, bureau", color: "#1F6FEB"}
     - {from: data.gold, to: data.dp3, label: features, color: "#1F6FEB"}
     - {from: data.dp3, to: data.snapshot, color: "#1F6FEB"}
     - {from: data.om_dag, to: om.openmetadata, label: "metadata, lineage", color: "#5F6B7A"}
@@ -105,15 +107,15 @@ diagram:
     - {from: kubeflow.train, to: kubeflow.select, color: "#8250DF"}
     - {from: kubeflow.select, to: kubeflow.register, color: "#8250DF"}
     - {from: kubeflow.register, to: mlflow_ns.mlflow, label: register, color: "#8250DF"}
-    - {from: mlflow_ns.mlflow, to: serving.scorer, label: "loads champion", color: "#8250DF"}
+    - {from: mlflow_ns.mlflow, to: serving.predictor, label: "loads champion", color: "#8250DF"}
 
-    - {from: serving.scorer, to: serving.api, label: "V2 infer", color: "#1A7F37", arrow: back}
-    - {from: serving.api, to: ingress.gateway, color: "#1A7F37", arrow: back}
+    - {from: serving.predictor, to: serving.transformer, label: "V2 infer", color: "#1A7F37", arrow: back}
+    - {from: serving.transformer, to: ingress.gateway, color: "#1A7F37", arrow: back}
     - {from: online.redis, to: online.feast, color: "#1A7F37", arrow: back}
-    - {from: online.feast, to: serving.api, label: features, color: "#1A7F37", arrow: back}
+    - {from: online.feast, to: serving.transformer, label: features, color: "#1A7F37", arrow: back}
     - {from: ingress.gateway, to: client, label: HTTPS, color: "#1A7F37", arrow: back}
 
-    - {from: serving.api, to: drift.predictions, label: "logs predictions", color: "#CF222E"}
+    - {from: serving.transformer, to: drift.predictions, label: "logs predictions", color: "#CF222E"}
     - {from: drift.predictions, to: drift.monitoring_dag, color: "#CF222E"}
     - {from: drift.monitoring_dag, to: kubeflow.validate, label: "drift: retrain     ", color: "#CF222E", style: bold, constraint: "false"}
 

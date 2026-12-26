@@ -22,7 +22,7 @@ SECONDS = Histogram(
 )
 
 
-STALE = "stale evidence: the online store still served batch bureau features"
+STALE = "stale evidence: the online store did not yet show the change behind the alert"
 
 
 class IdempotencyConflict(Exception):

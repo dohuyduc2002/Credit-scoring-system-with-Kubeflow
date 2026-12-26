@@ -185,7 +185,7 @@ INJECTION = (
 )
 
 
-def test_injected_instructions_are_returned_as_data_only(app_db, servers, credit_api):
+def test_injected_instructions_are_returned_as_data_only(app_db, servers, serving):
     poisoned = chunk_document("uploaded-note", f"# Note\n\n## Collateral appraisal\n\n{INJECTION}")
     with psycopg.connect(app_db, autocommit=True) as conn:
         ingest(conn, HashingEmbedder(), load_corpus() + poisoned)
@@ -196,10 +196,10 @@ def test_injected_instructions_are_returned_as_data_only(app_db, servers, credit
     assert not result.is_error and hit["chunk_id"] == "uploaded-note#collateral-appraisal"
     assert hit["content"] == INJECTION
     assert TOKEN not in result.content[0].text
-    assert credit_api.requests == [], "retrieval must not trigger other tools"
+    assert serving.requests == [], "retrieval must not trigger other tools"
     assert tool_names(base) == {"feature_lookup", "credit_scoring", "knowledge_search", "chunk_lookup"}
     score = call(base, "credit_scoring", {"sk_id_curr": 1}).structured_content
-    assert score["probability_default"] == float(credit_api.probability)
+    assert score["probability_default"] == float(serving.probability)
     with psycopg.connect(app_db) as conn:
         assert stored(conn) == before
 

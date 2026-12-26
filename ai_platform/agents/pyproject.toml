@@ -9,12 +9,15 @@ dependencies = [
     "fastavro>=1.11",
     "httpx>=0.28",
     "mcp>=2.4,<3",
+    "numpy>=2.5,<2.6",
     "opentelemetry-api==1.46.2",
     "opentelemetry-exporter-otlp-proto-grpc==1.46.2",
     "opentelemetry-sdk==1.46.2",
+    "pandas==2.3.3",
     "prometheus-client>=0.27",
     "psycopg[binary,pool]>=3.3",
     "pydantic>=2.14",
+    "pyyaml>=6",
     "starlette>=1.0",
     "uvicorn>=0.40",
 ]
@@ -22,7 +25,6 @@ dependencies = [
 [dependency-groups]
 dev = [
     "pytest>=9",
-    "pyyaml>=6",
     "ruff>=0.14",
     "jsonschema>=4.23",
     "a2a-sdk[http-server]>=1.0",
@@ -30,6 +32,8 @@ dev = [
 
 [tool.uv]
 package = false
+# Same version as the other images that run pandas.
+constraint-dependencies = ["python-dateutil==2.9.0.post0"]
 
 [tool.ruff]
 line-length = 110

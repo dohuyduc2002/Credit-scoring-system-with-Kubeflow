@@ -131,7 +131,7 @@ def test_landing_to_snapshot(built_warehouse, lake, warehouse):
         [(served,)] = conn.execute("SELECT count(*) FROM serving.metric_daily").fetchall()
         assert served == count(warehouse, "gold.metric_daily")
         [(views,)] = conn.execute("SELECT count(*) FROM feast.feature_views").fetchall()
-        assert views == 2
+        assert views == 3
     # Every applicant in gold has an entry in the online store.
     port = warehouse["FEAST_REDIS_URL"].rsplit(":", 1)[1].split("/")[0]
     keys = subprocess.run(

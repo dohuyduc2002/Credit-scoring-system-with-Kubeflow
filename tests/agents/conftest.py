@@ -1,4 +1,5 @@
-"""Throwaway PostgreSQL with pgvector, a fake Credit API and the MCP servers on real sockets."""
+"""Throwaway PostgreSQL with pgvector, a fake scorer and Feast server, and the MCP servers on real
+sockets."""
 
 import json
 import os
@@ -32,7 +33,6 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 from psycopg.conninfo import make_conninfo
 
 from ai_platform.agents import credit_mcp, insights_mcp
-from ai_platform.agents.credit_api import CreditApi
 from ai_platform.agents.db import Database
 from ai_platform.agents.evals.scripted import ScriptedModel
 from ai_platform.agents.rag.chunking import load_corpus
@@ -44,6 +44,8 @@ from ai_platform.agents.review.evidence import EvidenceSource
 from ai_platform.agents.review.service import ReviewService
 from ai_platform.agents.review.store import ReviewStore
 from ai_platform.agents.server import add_tool, build_app
+from ai_platform.agents.serving_client import FeatureServer, Scorer
+from ai_platform.features import names
 from fake_agent import PATH, Agent, agent_app
 from llm_gateway import VIRTUAL_KEYS, start_bifrost
 
@@ -134,16 +136,17 @@ def app_db(make_database) -> str:
     return conninfo
 
 
-class FakeCreditApi:
-    """Answers the two Credit API routes the tools use; tests change `status` and `probability`."""
+class FakeServing:
+    """The credit-scorer InferenceService and the Feast server on one port; tests change what they say."""
 
     def __init__(self) -> None:
         self.probability = "0.1234567890123456789"
         self.amt_credit = 450000.0
         self.status = 200
-        # Answers "batch" for this many lookups before switching to `bureau_source`.
-        self.bureau_source = "batch"
-        self.batch_lookups = 0
+        # The applicant's bureau row: missing for the first `bureau_pending` lookups, then there, with
+        # this overdue sum.
+        self.bureau_overdue = 0.0
+        self.bureau_pending = 0
         self.requests: list[tuple[str, str, dict]] = []
         fake = self
 
@@ -151,55 +154,69 @@ class FakeCreditApi:
             def log_message(self, *args):
                 pass
 
-            def do_GET(self):
-                sk_id = int(self.path.rsplit("/", 1)[1])
-                features = {
-                    "amt_credit": fake.amt_credit,
-                    "code_gender": "F",
-                    "name_family_status": "Married",
-                    "own_car_age": None,
-                    "name_contract_type": "Cash loans",
-                }
-                body = {
-                    "sk_id_curr": sk_id,
-                    "event_timestamp": "2025-01-05T00:00:00+00:00",
-                    "features": features,
-                    "bureau_source": "batch" if fake.batch_lookups > 0 else fake.bureau_source,
-                }
-                fake.batch_lookups -= 1
-                self._reply(sk_id, json.dumps(body))
-
             def do_POST(self):
-                sk_id = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["sk_id_curr"]
-                # The probability is spliced in as literal text to check that no digit is lost on the way.
-                item = {
-                    "request_id": "7f0c",
-                    "sk_id_curr": sk_id,
-                    "decision": "approve",
-                    "model_name": "credit-underwriting",
-                    "model_version": "3",
-                }
-                prediction = f'{json.dumps(item)[:-1]}, "probability_default": {fake.probability}}}'
-                self._reply(sk_id, f'{{"predictions": [{prediction}]}}')
-
-            def _reply(self, sk_id, body):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 fake.requests.append((self.command, self.path, dict(self.headers)))
-                status = 404 if sk_id == 404404 else fake.status
-                if status != 200:
-                    body = json.dumps({"detail": "internal-secret at db-host:5432"})
+                if self.path == "/get-online-features":
+                    self._reply(fake.status, json.dumps(fake.online(body["entities"]["sk_id_curr"][0])))
+                elif body["instances"] == [{"sk_id_curr": 404404}]:
+                    self._reply(400, json.dumps({"error": "instances[0]: unknown applicant"}))
+                else:
+                    self._reply(fake.status, fake.predictions(body["instances"][0]["sk_id_curr"]))
+
+            def _reply(self, status, text):
+                if status >= 500:
+                    text = json.dumps({"error": "internal-secret at db-host:5432"})
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
                 self.end_headers()
-                self.wfile.write(body.encode())
+                self.wfile.write(text.encode())
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
+    def predictions(self, sk_id: int) -> str:
+        # The probability is spliced in as literal text to check that no digit is lost on the way.
+        item = {
+            "request_id": "7f0c",
+            "sk_id_curr": sk_id,
+            "decision": "approve",
+            "model_name": "credit-underwriting",
+            "model_version": "3",
+        }
+        prediction = f'{json.dumps(item)[:-1]}, "probability_default": {self.probability}}}'
+        return f'{{"predictions": [{prediction}]}}'
+
+    def online(self, sk_id: int) -> dict:
+        """A /get-online-features answer: an application, a bureau row, no earlier loans."""
+        rows = {
+            names.APPLICATION_VIEW: {
+                "amt_credit": self.amt_credit,
+                "code_gender": "F",
+                "name_family_status": "Married",
+                "name_contract_type": "Cash loans",
+            }
+        }
+        if self.bureau_pending <= 0:
+            rows[names.BUREAU_VIEW] = {"bureau_loan_count": 2.0, "bureau_overdue_sum": self.bureau_overdue}
+        self.bureau_pending -= 1
+        if sk_id == 404404:
+            rows = {}
+        columns = {"sk_id_curr": (sk_id, "1970-01-01T00:00:00Z")}
+        for view, features in names.VIEWS.items():
+            stamp = "2025-01-05T00:00:00Z" if view in rows else "1970-01-01T00:00:00Z"
+            for name in features:
+                columns[f"{view}__{name}"] = (rows.get(view, {}).get(name), stamp)
+        return {
+            "metadata": {"feature_names": list(columns)},
+            "results": [{"values": [v], "event_timestamps": [t]} for v, t in columns.values()],
+        }
+
 
 @pytest.fixture
-def credit_api():
-    fake = FakeCreditApi()
+def serving():
+    fake = FakeServing()
     yield fake
     fake.server.shutdown()
     fake.server.server_close()
@@ -229,11 +246,12 @@ def run_server():
 
 
 @pytest.fixture
-def servers(app_db, credit_api, run_server):
+def servers(app_db, serving, run_server):
     """Both MCP servers over HTTP, connected read-only to the test database."""
     database = Database(make_conninfo(app_db, options="-c default_transaction_read_only=on"))
     embedder = HashingEmbedder()
-    credit = credit_mcp.build_server(database, CreditApi(credit_api.url), embedder, embedder.min_similarity)
+    clients = Scorer(serving.url), FeatureServer(serving.url)
+    credit = credit_mcp.build_server(database, *clients, embedder, embedder.min_similarity)
     insights = insights_mcp.build_server(database)
     yield {
         "credit-mcp": run_server(build_app(credit, TOKEN, database.ping)),

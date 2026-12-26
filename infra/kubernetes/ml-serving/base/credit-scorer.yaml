@@ -1,5 +1,8 @@
-# Loads the champion from the MLflow registry at start-up, so it stays unready until a model has
-# been promoted. After a later promotion, restart it (a new Knative revision) to pick it up.
+# The only scoring interface: POST /v1/models/credit-scorer:predict {"instances":[{"sk_id_curr":1}]}.
+# The transformer reads the applicant's features from Feast, asks the predictor for the score and
+# logs the decision; KServe tells it where the predictor is (--predictor_host).
+# The predictor loads the champion from the MLflow registry at start-up, so it stays unready until a
+# model has been promoted. After a later promotion, restart it (a new Knative revision) to pick it up.
 apiVersion: serving.kserve.io/v1beta1
 kind: InferenceService
 metadata:
@@ -10,8 +13,57 @@ metadata:
   annotations:
     serving.kserve.io/deploymentMode: Knative
 spec:
+  transformer:
+    serviceAccountName: credit-scorer-transformer
+    automountServiceAccountToken: false
+    enableServiceLinks: false
+    minReplicas: 2
+    maxReplicas: 6
+    scaleMetric: concurrency
+    scaleTarget: 20
+    containers:
+      - name: kserve-container
+        image: docker.io/microwave1005/credit-scorer
+        command: [python, -m, ai_platform.serving.transformer]
+        args: ["--model_name=credit-scorer", "--predictor_request_timeout_seconds=5"]
+        ports:
+          - containerPort: 8080
+            protocol: TCP
+        env:
+          - name: FEAST_SERVER_URL
+            value: http://feast-server.data-platform:6566
+          - name: APP_DB_HOST
+            value: app-postgres.data-platform
+          - name: APP_DB_PORT
+            value: "5432"
+          - name: APP_DB_NAME
+            value: credit
+          - name: OTEL_EXPORTER_OTLP_ENDPOINT
+            value: http://otel-collector.monitoring:4317
+        envFrom:
+          - secretRef: {name: app-db-credentials}
+        resources:
+          requests: {cpu: 100m, memory: 384Mi}
+          limits: {cpu: "1", memory: 768Mi}
+        # Ready without its dependencies: a database outage must not take scoring out of service.
+        readinessProbe:
+          httpGet: {path: /v1/models/credit-scorer, port: 8080}
+          periodSeconds: 5
+        livenessProbe:
+          httpGet: {path: /, port: 8080}
+          initialDelaySeconds: 30
+          periodSeconds: 15
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 10001
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: {drop: [ALL]}
+          seccompProfile: {type: RuntimeDefault}
   predictor:
     serviceAccountName: credit-scorer
+    automountServiceAccountToken: false
+    enableServiceLinks: false
     minReplicas: 2
     maxReplicas: 6
     scaleMetric: concurrency
@@ -28,6 +80,8 @@ spec:
             value: models:/credit-underwriting@champion
           - name: MLFLOW_TRACKING_URI
             value: http://mlflow.mlflow:5000
+          - name: OTEL_EXPORTER_OTLP_ENDPOINT
+            value: http://otel-collector.monitoring:4317
         resources:
           requests: {cpu: 250m, memory: 768Mi}
           limits: {cpu: "2", memory: 1536Mi}
@@ -44,3 +98,17 @@ spec:
           allowPrivilegeEscalation: false
           capabilities: {drop: [ALL]}
           seccompProfile: {type: RuntimeDefault}
+---
+# Prometheus scrapes the transformer's pods directly: a Knative Service exposes the model port only.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: credit-scorer-transformer
+  namespace: credit-serving
+spec:
+  selector:
+    matchLabels:
+      serving.kserve.io/inferenceservice: credit-scorer
+      component: transformer
+  podMetricsEndpoints:
+    - {portNumber: 8080, path: /metrics, interval: 30s}

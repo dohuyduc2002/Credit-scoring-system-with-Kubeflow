@@ -14,6 +14,7 @@ from data_platform.generation.config import GeneratorConfig
 from data_platform.streaming import source
 from data_platform.streaming.topics import (
     ALERTS_TOPIC,
+    APPLICATION_FEATURES_TOPIC,
     DLQ_TOPIC,
     FEATURES_TOPIC,
     MERGED_TOPIC,
@@ -52,12 +53,16 @@ def test_manifests_validate_strictly():
 
 def test_every_topic_the_code_uses_is_declared():
     declared = {t["spec"]["topicName"]: t["spec"] for t in named("KafkaTopic").values()}
-    used = {*SOURCE_TOPICS.values(), "homecredit.record.application", MERGED_TOPIC,
-            FEATURES_TOPIC, ALERTS_TOPIC, DLQ_TOPIC}  # fmt: skip
+    used = {*SOURCE_TOPICS.values(), APPLICATION_FEATURES_TOPIC, MERGED_TOPIC, FEATURES_TOPIC,
+            ALERTS_TOPIC, DLQ_TOPIC}  # fmt: skip
     assert used <= set(declared)
+    assert set(SOURCE_TOPICS) == set(source.SOURCE_TABLES)
     # Compaction keeps the last change of every row, so the job can be rebuilt from them.
     for table in ("application", "bureau", "bureau_balance"):
         assert declared[f"homecredit.record.{table}"]["config"]["cleanup.policy"] == "compact"
+    # ... and the last features of every applicant, from which the online store can be refilled.
+    for topic in (APPLICATION_FEATURES_TOPIC, FEATURES_TOPIC):
+        assert declared[topic]["config"]["cleanup.policy"] == "compact"
 
 
 def test_every_client_namespace_reaches_the_brokers_and_the_registry():

@@ -53,20 +53,20 @@ def test_each_agent_sees_only_its_tools(gateway, caller, route, allowed):
     assert tools_of(gateway, route, caller) == allowed
 
 
-def test_calling_a_tool_outside_the_allow_list_is_denied(gateway, credit_api):
+def test_calling_a_tool_outside_the_allow_list_is_denied(gateway, serving):
     with pytest.raises(Exception) as denied:
         call_tools(gateway.mcp("credit"), KEYS["POLICY_SPECIALIST"], [("credit_scoring", {"sk_id_curr": 1})])
     assert "-32602" in repr(denied.value.exceptions)
-    assert credit_api.requests == []
+    assert serving.requests == []
     [score] = call_tools(gateway.mcp("credit"), KEYS["RISK_ANALYST"], [("credit_scoring", {"sk_id_curr": 1})])
     assert score["sk_id_curr"] == 1
 
 
-def test_tool_results_keep_every_digit_of_a_float(gateway, credit_api):
-    credit_api.amt_credit = 15.786447638603697  # re-parsed by the gateway it comes out as ...695
+def test_tool_results_keep_every_digit_of_a_float(gateway, serving):
+    serving.amt_credit = 15.786447638603697  # re-parsed by the gateway it comes out as ...695
     lookup = [("feature_lookup", {"sk_id_curr": 1})]
     [result] = call_tools(gateway.mcp("credit"), KEYS["REVIEW_SERVICE"], lookup)
-    assert result["features"]["amt_credit"] == credit_api.amt_credit
+    assert result["features"]["amt_credit"] == serving.amt_credit
 
 
 def test_model_calls_are_the_coordinators_and_capped(gateway, model):

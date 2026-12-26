@@ -12,8 +12,11 @@ from kserve import InferOutput, InferRequest, InferResponse
 from kserve.errors import InvalidInput
 from mlflow.models import Model as MLflowModel
 from mlflow.tracking import MlflowClient
+from opentelemetry import propagate
+from opentelemetry.trace import SpanKind
 
 from ai_platform.ml.contract import FeatureContract
+from ai_platform.serving.telemetry import span
 
 MAX_ROWS = 1000
 
@@ -91,6 +94,12 @@ class CreditScorer(kserve.Model):
         return columns
 
     def predict(self, payload: InferRequest, headers=None, response_headers=None) -> InferResponse:
+        context = propagate.extract(headers or {})
+        with span("model.predict", context=context, kind=SpanKind.SERVER) as current:
+            current.set_attribute("credit.model_version", self.version)
+            return self._score(payload)
+
+    def _score(self, payload: InferRequest) -> InferResponse:
         if not isinstance(payload, InferRequest):
             raise InvalidInput("only the V2 inference protocol is supported")
         columns = self._columns(payload)
@@ -101,6 +110,12 @@ class CreditScorer(kserve.Model):
             InferOutput("probability_default", [len(frame)], "FP64", probability.tolist()),
             InferOutput("decision", [len(frame)], "INT64", decision.tolist()),
         ]
+        # The version is repeated in the parameters: KServe's REST client, which the transformer
+        # uses, drops model_version from the answer it parses.
         return InferResponse(
-            payload.id or str(uuid.uuid4()), self.name, outputs, model_version=self.version
+            payload.id or str(uuid.uuid4()),
+            self.name,
+            outputs,
+            model_version=self.version,
+            parameters={"model_version": self.version},
         )

@@ -32,7 +32,7 @@ IMAGES = {
 PACKAGES = {
     "apache-airflow": "airflow", "astronomer-cosmos": "astronomer_cosmos", "dbt-core": "dbt_core",
     "dbt-clickhouse": "dbt_clickhouse", "dbt-metricflow": "dbt_metricflow",
-    "openmetadata-ingestion": "openmetadata", "mlflow": "mlflow", "scikit-learn": "scikit_learn",
+    "openmetadata-ingestion": "openmetadata", "mlflow": "mlflow", "mlflow-tracing": "mlflow", "scikit-learn": "scikit_learn",
     "xgboost": "xgboost", "feast": "feast", "lightgbm": "lightgbm", "optuna": "optuna", "optbinning": "optbinning",
     "pandas": "pandas", "fastapi": "fastapi", "evidently": "evidently", "kfp": "kfp_sdk",
     "kfp-kubernetes": "kfp_sdk", "kserve": "kserve", "opentelemetry-api": "opentelemetry_sdk",

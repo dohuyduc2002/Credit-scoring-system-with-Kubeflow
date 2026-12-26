@@ -1,4 +1,5 @@
-# Consumes credit.bureau-features into ClickHouse (stream.bureau_features) and Feast's push source.
+# Consumes credit.application-features and credit.bureau-features into ClickHouse (database stream)
+# and Feast's push sources.
 apiVersion: apps/v1
 kind: Deployment
 metadata:

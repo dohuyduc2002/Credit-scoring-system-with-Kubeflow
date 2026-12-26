@@ -40,7 +40,6 @@ configMapGenerator:
       - MLFLOW_TRACKING_URI=http://mlflow.mlflow:5000
       - KFP_ENDPOINT=http://ml-pipeline.kubeflow:8888
       - KFP_NAMESPACE=kubeflow-user-example-com
-      - CREDIT_API_URL=http://credit-api.credit-serving:8000
       - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector.monitoring:4317
       # Streaming services from ../streaming (Strimzi and the Flink operator name the REST ones).
       - KAFKA_BOOTSTRAP_SERVERS=credit-kafka-kafka-bootstrap.kafka:9092

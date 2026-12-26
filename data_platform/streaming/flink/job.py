@@ -1,4 +1,9 @@
-"""PyFlink job: CDC bureau and bureau_balance -> merged rows, bureau features and risk alerts.
+"""PyFlink job: CDC application, bureau and bureau_balance -> application features, bureau
+features, merged bureau rows and risk alerts.
+
+    homecredit.record.application
+        -> decode (bad records to credit.dlq)
+        -> features per sk_id_curr           -> credit.application-features
 
     homecredit.record.bureau, .bureau_balance
         -> decode (bad records to credit.dlq)
@@ -12,7 +17,8 @@ read_committed consumers see every result once. Every operator has a fixed uid, 
 savepoints usable across upgrades.
 
 State: live rows are the materialised source tables the aggregates are computed from, so
-they never expire (their size is bounded by the source). Delete markers and balances that
+they never expire (their size is bounded by the source). The application stage keeps one LSN
+per applicant, which does not expire either. Delete markers and balances that
 arrived before their credit expire after STATE_TTL_DAYS: both only bridge re-delivery and
 reordering between topics, which last minutes (a connector restart replays from its last
 committed offset), so seven days leaves room for a long outage without growing for ever.
@@ -36,6 +42,7 @@ from data_platform.streaming import core
 from data_platform.streaming.codec import DecodeError, Registry
 from data_platform.streaming.topics import (
     ALERTS_TOPIC,
+    APPLICATION_FEATURES_TOPIC,
     DLQ_TOPIC,
     FEATURES_TOPIC,
     MERGED_TOPIC,
@@ -96,6 +103,23 @@ def _expiring(name: str) -> MapStateDescriptor:
     )
     descriptor.enable_time_to_live(ttl)
     return descriptor
+
+
+class Application(KeyedProcessFunction):
+    """Keyed by sk_id_curr."""
+
+    def open(self, runtime_context):
+        self.version = runtime_context.get_map_state(
+            MapStateDescriptor("version", _PICKLED, _PICKLED)
+        )
+        self.duplicates = runtime_context.get_metrics_group().counter("duplicate_records")
+
+    def process_element(self, change, ctx):
+        for kind, payload in core.apply_application(self.version, change):
+            if kind == "features":
+                yield payload
+            else:
+                self.duplicates.inc()
 
 
 class Merge(KeyedProcessFunction):
@@ -210,7 +234,7 @@ def _sink(stream, bootstrap: str, topic: str, uid: str) -> None:
 def build(env: StreamExecutionEnvironment, bootstrap: str, registry_url: str) -> None:
     env.set_max_parallelism(MAX_PARALLELISM)
     t_env = StreamTableEnvironment.create(env)
-    # Fixed uids for the two Kafka source operators that the Table API plans.
+    # Fixed uids for the Kafka source operators that the Table API plans.
     t_env.get_config().set("table.exec.uid.generation", "ALWAYS")
 
     watermarks = (
@@ -220,7 +244,8 @@ def build(env: StreamExecutionEnvironment, bootstrap: str, registry_url: str) ->
         .with_idleness(Duration.of_seconds(30))
         .with_timestamp_assigner(EventTime())
     )
-    changes = []
+    changes = {}
+    # The sources are planned in this order (core.KEY_COLUMNS), which keeps their uids.
     for table in SOURCE_TOPICS:
         decoded = (
             _source(t_env, table, bootstrap)
@@ -229,11 +254,11 @@ def build(env: StreamExecutionEnvironment, bootstrap: str, registry_url: str) ->
             .uid(f"decode-{table}")
         )
         _sink(decoded.get_side_output(DLQ), bootstrap, DLQ_TOPIC, f"sink-dlq-{table}")
-        changes.append(decoded)
+        changes[table] = decoded
 
     merged = (
-        changes[0]
-        .union(changes[1])
+        changes["bureau"]
+        .union(changes["bureau_balance"])
         .assign_timestamps_and_watermarks(watermarks)
         .uid("watermarks")
         .key_by(lambda change: change.row["sk_id_bureau"], key_type=Types.LONG())
@@ -247,6 +272,13 @@ def build(env: StreamExecutionEnvironment, bootstrap: str, registry_url: str) ->
         .name("bureau-features")
         .uid("bureau-features")
     )
+    application = (
+        changes["application"]
+        .key_by(lambda change: change.row["sk_id_curr"], key_type=Types.LONG())
+        .process(Application(), output_type=_PICKLED)
+        .name("application-features")
+        .uid("application-features")
+    )
 
     def publish(stream, topic: str, schema: str, key: tuple[str, ...], uid: str) -> None:
         encoded = (
@@ -259,6 +291,8 @@ def build(env: StreamExecutionEnvironment, bootstrap: str, registry_url: str) ->
     publish(merged.get_side_output(MERGED), MERGED_TOPIC, "bureau_merged",
             ("sk_id_bureau", "months_balance"), "merged")  # fmt: skip
     publish(features, FEATURES_TOPIC, "bureau_features", ("sk_id_curr",), "features")
+    publish(application, APPLICATION_FEATURES_TOPIC, "application_features", ("sk_id_curr",),
+            "application")  # fmt: skip
     alerts = merged.get_side_output(ALERTS).union(features.get_side_output(ALERTS))
     publish(alerts, ALERTS_TOPIC, "risk_alert", ("sk_id_curr",), "alerts")
 

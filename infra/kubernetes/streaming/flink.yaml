@@ -1,6 +1,7 @@
-# The bureau merge job (data_platform/streaming/flink/job.py). Upgrades go through a savepoint;
-# operator uids are fixed in the job. Secret lake-credentials (namespace flink) gives the object
-# store keys.
+# The stream job (data_platform/streaming/flink/job.py): the application features and the bureau
+# merge. It keeps the name bureau-merge, so that its state carries over. Upgrades go through a
+# savepoint; operator uids are fixed in the job. Secret lake-credentials (namespace flink) gives the
+# object store keys.
 apiVersion: flink.apache.org/v1beta1
 kind: FlinkDeployment
 metadata:

@@ -1,1 +1,1 @@
-"""KServe predictor for the credit underwriting pipeline."""
+"""KServe transformer and predictor of the credit underwriting model."""

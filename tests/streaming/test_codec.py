@@ -9,7 +9,9 @@ from datetime import UTC, datetime
 
 import pytest
 
+from ai_platform.features import names as feature_names
 from data_platform.streaming.codec import SCHEMA_DIR, DecodeError, Registry
+from data_platform.streaming.writer import APPLICATION, BUREAU
 from tests.streaming.registry import serve
 
 ALERT = {"alert_id": "a", "sk_id_curr": 1, "rule": "new_overdue", "observed_value": 2.0,
@@ -35,7 +37,13 @@ def test_records_round_trip_in_the_confluent_wire_format(url):
 def test_every_contract_schema_is_accepted_by_the_parser(url):
     registry = Registry(url)
     names = sorted(path.stem for path in SCHEMA_DIR.glob("*.avsc"))
-    assert names == ["bureau_features", "bureau_merged", "dead_letter", "risk_alert"]
+    assert names == [
+        "application_features",
+        "bureau_features",
+        "bureau_merged",
+        "dead_letter",
+        "risk_alert",
+    ]
     for name in names:
         registry._schema(registry.register(name, (SCHEMA_DIR / f"{name}.avsc").read_text()))
 
@@ -62,6 +70,32 @@ def test_the_clickhouse_sink_accepts_every_merged_column():
         assert ("null" in types) == column.startswith("Nullable("), field["name"]
         base = column.removeprefix("Nullable(").removesuffix(")")
         assert set(types) - {"null"} <= accepted[base], field["name"]
+
+
+@pytest.mark.parametrize(
+    ("feed", "schema", "features"),
+    [
+        (APPLICATION, "application_features", feature_names.APPLICATION_FEATURES),
+        (BUREAU, "bureau_features", feature_names.BUREAU_FEATURES),
+    ],
+)
+def test_the_feature_topics_their_tables_and_feast_name_the_same_fields(feed, schema, features):
+    fields = json.loads((SCHEMA_DIR / f"{schema}.avsc").read_text())["fields"]
+    assert [f["name"] for f in fields] == ["sk_id_curr", "event_timestamp", "source_lsn", *features]
+    ddl = (SCHEMA_DIR.parent / "sql" / "stream.sql").read_text()
+    table = re.search(rf"{feed.table} \((.*?)\n\)", ddl, re.DOTALL)[1]
+    columns = dict(re.findall(r"^\s+(\w+) (.+?),?$", table, re.MULTILINE))
+    assert list(columns) == [f["name"] for f in fields] + ["pushed_timestamp"]
+    for field in fields[3:]:
+        types = field["type"] if isinstance(field["type"], list) else [field["type"]]
+        column = columns[field["name"]]
+        assert ("null" in types) == column.startswith("Nullable("), field["name"]
+        base = column.removeprefix("Nullable(").removesuffix(")")
+        assert set(types) - {"null"} == {{"Float64": "double", "String": "string"}[base]}
+    assert feed.features == features and feed.push_source == {
+        "application_features": feature_names.APPLICATION_PUSH_SOURCE,
+        "bureau_features": feature_names.BUREAU_PUSH_SOURCE,
+    }[schema]
 
 
 @pytest.mark.parametrize(

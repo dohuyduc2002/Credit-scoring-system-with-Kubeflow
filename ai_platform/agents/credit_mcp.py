@@ -1,16 +1,16 @@
-"""credit-mcp: served features, model scores and credit-policy retrieval."""
+"""credit-mcp: online features, model scores and credit-policy retrieval."""
 
 from typing import Annotated, Literal
 
 from mcp.server.mcpserver import MCPServer
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from ai_platform.agents.credit_api import CreditApi
 from ai_platform.agents.db import Database
 from ai_platform.agents.rag.chunking import CHUNK_ID_PATTERN
 from ai_platform.agents.rag.embeddings import Embedder, EmbeddingError, embedder_from_env
 from ai_platform.agents.rag.store import CorpusUnavailable, PolicyChunk, check_corpus, get_chunk, search
 from ai_platform.agents.server import ToolFailure, add_tool, serve
+from ai_platform.agents.serving_client import FeatureServer, Scorer
 from ai_platform.agents.settings import app_db_conninfo, require
 
 # Attributes that must never be offered to the model as a reason for a decision.
@@ -24,11 +24,10 @@ ChunkId = Annotated[str, Field(min_length=3, max_length=200, pattern=CHUNK_ID_PA
 
 class FeatureLookupResult(BaseModel):
     sk_id_curr: int
+    # When the application the features were computed from was changed.
     event_timestamp: str
     features: dict[str, float | int | str | None]
     withheld_features: list[str]
-    # Where the bureau features came from; "stream" means newer than the batch row.
-    bureau_source: Literal["batch", "stream"]
 
 
 class ScoreResult(BaseModel):
@@ -47,40 +46,41 @@ class KnowledgeSearchResult(BaseModel):
     results: list[PolicyChunk]
 
 
-def _unexpected_shape() -> ToolFailure:
-    return ToolFailure("upstream_error", "the Credit API returned an unexpected shape")
+def _unexpected_shape(service: str) -> ToolFailure:
+    return ToolFailure("upstream_error", f"the {service} returned an unexpected shape")
 
 
-def build_server(database: Database, api: CreditApi, embedder: Embedder, min_similarity: float) -> MCPServer:
+def build_server(
+    database: Database,
+    scorer: Scorer,
+    feature_server: FeatureServer,
+    embedder: Embedder,
+    min_similarity: float,
+) -> MCPServer:
     server = MCPServer("credit-mcp", version="1.0.0")
 
     def feature_lookup(sk_id_curr: SkIdCurr) -> FeatureLookupResult:
-        body = api.features(sk_id_curr)
-        features = body.get("features")
-        if not isinstance(features, dict):
-            raise _unexpected_shape()
-        visible = {key: value for key, value in features.items() if key not in PROTECTED_FEATURES}
+        found = feature_server.features(sk_id_curr)
         try:
             return FeatureLookupResult(
                 sk_id_curr=sk_id_curr,
-                event_timestamp=body.get("event_timestamp"),
-                features=visible,
-                bureau_source=body.get("bureau_source"),
-                withheld_features=sorted(PROTECTED_FEATURES & features.keys()),
+                event_timestamp=found.event_timestamp.isoformat(),
+                features={k: v for k, v in found.values.items() if k not in PROTECTED_FEATURES},
+                withheld_features=sorted(PROTECTED_FEATURES & found.values.keys()),
             )
         except ValidationError as error:
-            raise _unexpected_shape() from error
+            raise _unexpected_shape("feature_server") from error
 
     def credit_scoring(sk_id_curr: SkIdCurr) -> ScoreResult:
-        predictions = api.predict_by_id(sk_id_curr).get("predictions")
+        predictions = scorer.predict(sk_id_curr)
         if not isinstance(predictions, list) or len(predictions) != 1:
-            raise _unexpected_shape()
+            raise _unexpected_shape("scorer")
         try:
             result = ScoreResult.model_validate(predictions[0])
         except ValidationError as error:
-            raise _unexpected_shape() from error
+            raise _unexpected_shape("scorer") from error
         if result.sk_id_curr != sk_id_curr:
-            raise ToolFailure("upstream_error", "the Credit API answered for a different applicant")
+            raise ToolFailure("upstream_error", "the scorer answered for a different applicant")
         return result
 
     def knowledge_search(query: Query, top_k: TopK = 4) -> KnowledgeSearchResult:
@@ -129,8 +129,9 @@ def main() -> None:
         with database.connection() as conn:
             check_corpus(conn, embedder)
 
-    api = CreditApi(require("CREDIT_API_URL"))
-    serve(build_server(database, api, embedder, embedder.min_similarity), ready)
+    scorer = Scorer(require("SCORER_URL"))
+    feature_server = FeatureServer(require("FEAST_SERVER_URL"))
+    serve(build_server(database, scorer, feature_server, embedder, embedder.min_similarity), ready)
 
 
 if __name__ == "__main__":

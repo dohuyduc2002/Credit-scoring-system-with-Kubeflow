@@ -1,0 +1,5 @@
+# The KServe processes run as subprocesses; measure them too. Their data files stay out of the
+# repository root, where the other suites keep theirs.
+[run]
+patch = subprocess
+data_file = tests/ml/.coverage

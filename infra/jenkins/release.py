@@ -1,6 +1,6 @@
 """Image builds, the training run and the model-serving rollout behind the Jenkinsfile.
 
-python infra/jenkins/release.py build --tag SHA credit-api ...
+python infra/jenkins/release.py build --tag SHA credit-scorer ...
 python infra/jenkins/release.py train --snapshot-uri s3://...
 python infra/jenkins/release.py deploy --release-id ID [--promote] [--snapshot-uri s3://...]
 
@@ -30,11 +30,16 @@ MANIFEST_TAG = "0.1.0"  # the tag our manifests deploy
 RESULTS = ROOT / ".ci/images.json"
 SERVING = ROOT / "infra/kubernetes/ml-serving"
 NAMESPACE = "credit-serving"
+# The InferenceService's components. Both run the credit-scorer image, but each is released on its
+# own: the transformer keeps its image until the new model server has passed the canary.
+SCORER = "credit-scorer"
+TRANSFORMER = "credit-scorer-transformer"
+COMPONENT_IMAGES = {"predictor": SCORER, "transformer": TRANSFORMER}
 PROFILE = "kubeflow-user-example-com"
 PROMETHEUS = "/api/v1/namespaces/monitoring/services/kube-prometheus-stack-prometheus:9090/proxy"
 ERROR_RATIO = (
-    'sum(rate(credit_api_requests_total{status=~"5.."}[5m]))'
-    " / sum(rate(credit_api_requests_total[5m]))"
+    'sum(rate(credit_scorer_requests_total{status=~"5.."}[5m]))'
+    " / sum(rate(credit_scorer_requests_total[5m]))"
 )
 MAX_ERROR_RATIO = 0.05
 
@@ -148,9 +153,9 @@ def get(*resource: str) -> dict:
 def live_images() -> dict[str, str]:
     found = {}
     if scorer := get("inferenceservice", "credit-scorer"):
-        found["credit-scorer"] = scorer["spec"]["predictor"]["containers"][0]["image"]
-    if api := get("deployment", "credit-api"):
-        found["credit-api"] = api["spec"]["template"]["spec"]["containers"][0]["image"]
+        for component, name in COMPONENT_IMAGES.items():
+            if spec := scorer["spec"].get(component):
+                found[name] = spec["containers"][0]["image"]
     return found
 
 
@@ -170,20 +175,27 @@ def overlay(
     challenger: bool = False,
 ) -> None:
     """Write a kustomization on top of the base, or of the canary overlay for a challenger."""
-    predictor = "/spec/predictor"
-    patch: list[dict] = [
+    patch: list[dict] = []
+    for component, name in COMPONENT_IMAGES.items():
         # A new annotation makes a new Knative revision, which reloads the champion model.
-        {"op": "add", "path": f"{predictor}/annotations",
-         "value": {"credit-platform/release": release_id}},
-    ]  # fmt: skip
+        patch.append({"op": "add", "path": f"/spec/{component}/annotations",
+                      "value": {"credit-platform/release": release_id}})  # fmt: skip
+        # Patched, not a kustomize image entry: that would give both components the same image.
+        if name in images:
+            path = f"/spec/{component}/containers/0/image"
+            patch.append({"op": "replace", "path": path, "value": images[name]})
     if canary is not None:
-        patch.append({"op": "add", "path": f"{predictor}/canaryTrafficPercent", "value": canary})
+        patch.append({"op": "add", "path": "/spec/predictor/canaryTrafficPercent", "value": canary})
     parent = SERVING / ("overlays/canary" if challenger else "base")
     kustomization = {
         "apiVersion": "kustomize.config.k8s.io/v1beta1",
         "kind": "Kustomization",
         "resources": [os.path.relpath(parent, directory)],
-        "images": [image_override(name, reference) for name, reference in images.items()],
+        "images": [
+            image_override(name, reference)
+            for name, reference in images.items()
+            if name not in COMPONENT_IMAGES.values()
+        ],
         "patches": [
             {
                 "target": {"kind": "InferenceService", "name": "credit-scorer"},
@@ -204,34 +216,39 @@ def apply(images: dict[str, str], release_id: str, **options: object) -> None:
         shutil.rmtree(directory)
 
 
-def predictor_status() -> dict:
-    status = get("inferenceservice", "credit-scorer").get("status", {})
-    return status.get("components", {}).get("predictor", {})
+def component_status() -> dict:
+    return get("inferenceservice", "credit-scorer").get("status", {}).get("components", {})
 
 
 def scorer_rollout(
     images: dict[str, str], release_id: str, timeout: int = 900, **options: object
 ) -> None:
-    """Apply and block until a revision newer than the current one is ready."""
-    previous = predictor_status().get("latestCreatedRevision")
+    """Apply and block until both components have a revision newer than the current one ready."""
+    before = component_status()
+    previous = {c: before.get(c, {}).get("latestCreatedRevision") for c in COMPONENT_IMAGES}
     apply(images, release_id, **options)
     deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        status = predictor_status()
+
+    def rolled(component: str, status: dict) -> bool:
         created = status.get("latestCreatedRevision")
-        if created and created != previous and created == status.get("latestReadyRevision"):
+        new = created and created != previous[component]
+        return bool(new) and created == status.get("latestReadyRevision")
+
+    while time.monotonic() < deadline:
+        status = component_status()
+        if all(rolled(c, status.get(c, {})) for c in COMPONENT_IMAGES):
             return
         time.sleep(10)
-    raise RuntimeError("the new credit-scorer revision did not become ready")
+    raise RuntimeError("the new credit-scorer revisions did not become ready")
 
 
 def check_errors() -> None:
-    """Fail if the Credit API is returning server errors; no traffic passes."""
+    """Fail if the scorer is answering with server errors; no traffic passes."""
     query = f"{PROMETHEUS}/api/v1/query?query={quote(ERROR_RATIO)}"
     result = json.loads(run("kubectl", "get", "--raw", query))["data"]["result"]
     ratio = float(result[0]["value"][1]) if result else 0.0
     if ratio > MAX_ERROR_RATIO:  # NaN (no requests) compares false
-        raise RuntimeError(f"Credit API error ratio {ratio:.1%} exceeds {MAX_ERROR_RATIO:.0%}")
+        raise RuntimeError(f"scorer error ratio {ratio:.1%} exceeds {MAX_ERROR_RATIO:.0%}")
 
 
 def deploy(
@@ -244,15 +261,16 @@ def deploy(
 ) -> None:
     """Canary, promotion gate, full rollout; undo all of it if any step fails."""
     previous = live_images()
-    fresh = {name: ref for name, ref in built().items() if name in ("credit-scorer", "credit-api")}
+    image = built().get(SCORER)
+    fresh = {name: image for name in COMPONENT_IMAGES.values()} if image else {}
     target = {**previous, **fresh}
     promoted = False
     try:
-        if "credit-scorer" in previous:
-            # The API stays on its current image until the model side has passed.
-            api = {name: ref for name, ref in previous.items() if name == "credit-api"}
+        if SCORER in previous:
+            # The transformer stays on its current image until the model side has passed.
+            kept = {name: ref for name, ref in previous.items() if name == TRANSFORMER}
             scorer_rollout(
-                {**target, **api},
+                {**target, **kept},
                 f"{release_id}-canary",
                 canary=canary_percent,
                 challenger=promote,
@@ -263,8 +281,6 @@ def deploy(
             tracking("promote", *(["--snapshot-uri", snapshot_uri] if snapshot_uri else []))
             promoted = True
         scorer_rollout(target, release_id)
-        run("kubectl", "rollout", "status", "deployment/credit-api", "-n", NAMESPACE,
-            "--timeout=10m")  # fmt: skip
         check_errors()
     except Exception:
         if promoted:

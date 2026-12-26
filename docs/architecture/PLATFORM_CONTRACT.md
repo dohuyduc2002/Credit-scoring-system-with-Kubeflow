@@ -16,8 +16,7 @@ Names, schemas and interfaces shared between components. Change this file first,
 | `data_platform/bi/metabase` | dashboards as code |
 | `ai_platform/features` | Feast repository, online retrieval |
 | `ai_platform/ml` | training library, KFP pipeline, tracking, monitoring |
-| `ai_platform/serving` | KServe predictor |
-| `ai_platform/inference` | Credit API (FastAPI) |
+| `ai_platform/serving` | KServe transformer and predictor of the credit model |
 | `ai_platform/agents` | MCP tool servers, RAG, prompts |
 | `infra/{docker,helm,jenkins,kubernetes,kubeflow,terraform}` | deployment |
 | `tests/{data_platform,orchestration,ml,agents,infra}` | tests |
@@ -43,8 +42,10 @@ stay `gold.x`. All identifiers are lower snake case.
 - `clickhouse-reader-credentials` (`CLICKHOUSE_READER_USER`, `CLICKHOUSE_READER_PASSWORD`): the read-only account of Metabase
   and `semantic-mcp`. Every other client uses `clickhouse-credentials`.
 - After dbt and its tests pass, `publish-serving` replaces `serving.metric_daily` in Postgres in one transaction, and
-  `feast materialize` loads `gold.feat_applicant_credit` into Redis. The Credit API reads features only through Feast;
-  `credit-mcp` and `insights-mcp` read Postgres and the Credit API and hold no ClickHouse credentials.
+  `feast materialize` loads the loan-history features of `gold.feat_applicant_credit` into Redis. The application and
+  bureau features reach Redis through the stream only. The `credit-scorer` transformer and `credit-mcp` read features only
+  through the Feast server; `credit-mcp` asks the InferenceService for scores, `insights-mcp` reads Postgres, and none of
+  them holds ClickHouse credentials.
 - ClickHouse has no multi-statement transactions. Loads are made repeatable by replacing the batch's partition;
   `ops.ingestion_batches` in Postgres is written last, so an interrupted load is simply rerun.
 - ClickHouse joins fill unmatched columns with defaults (0, '') unless `join_use_nulls = 1`; it is set for every dbt and
@@ -97,9 +98,11 @@ embedding vector(384), created_at)`: DDL owned by `ai_platform/agents/rag`.
 dbt does batch ELT only. Streaming transformations live in Flink only. Both must give the same value for the same history.
 
 ```text
-batch:   landing parquet -> bronze -> dbt silver/gold (ClickHouse) -> Feast materialize -> Redis
+batch:   landing parquet -> bronze -> dbt silver/gold (ClickHouse) -> Feast materialize (loan history) -> Redis
 stream:  homecredit.record.* -> Debezium -> Kafka -> Flink -> Kafka -> feature-writer -> Redis (Feast push) + stream.*
                                                           \-> credit.risk-alerts -> review worker -> agents
+score:   client -> credit-scorer transformer -> Feast server -> Redis
+                                            \-> credit-scorer predictor
 ```
 
 Kafka (Strimzi, namespace `kafka`, bootstrap `credit-kafka-kafka-bootstrap.kafka:9092`), Avro values with the schema registry
@@ -109,10 +112,14 @@ Kafka (Strimzi, namespace `kafka`, bootstrap `credit-kafka-kafka-bootstrap.kafka
 |---|---|---|
 | `homecredit.record.<table>` (`application`, `bureau`, `bureau_balance`) | primary key | Debezium -> Flink |
 | `credit.bureau-merged` | `sk_id_bureau, months_balance` | Flink -> ClickHouse sink connector (`stream.bureau_merged`) |
+| `credit.application-features` | `sk_id_curr` | Flink -> feature-writer |
 | `credit.bureau-features` | `sk_id_curr` | Flink -> feature-writer |
 | `credit.risk-alerts` | `sk_id_curr` | Flink -> credit-review worker |
 | `credit.dlq` | source key | records Flink cannot process, with the reason (Avro `dead_letter`), and records the ClickHouse sink rejects, with the reason in the headers |
 
+- `credit.application-features`: `sk_id_curr, event_timestamp, source_lsn` and the thirty application features of the
+  contract (the application itself and what is derived from it), bit for bit as dbt computes them. `event_timestamp` is
+  when the source row changed, not the application date.
 - `credit.bureau-features`: `sk_id_curr, event_timestamp, source_lsn` and the six contract features `bureau_loan_count,
   bureau_active_count, bureau_credit_sum, bureau_debt_sum, bureau_overdue_sum, bureau_days_credit_max`, defined exactly
   as in the dbt model.
@@ -121,19 +128,28 @@ Kafka (Strimzi, namespace `kafka`, bootstrap `credit-kafka-kafka-bootstrap.kafka
 - `credit.bureau-merged`: the message key is `sk_id_bureau|months_balance`; `is_deleted` is a boolean, because the sink
   connector refuses an Avro int for a `UInt8` column.
 - `source_lsn` strictly increases per applicant in `credit.bureau-features`: `max(lsn, previous + 1)`.
-- `stream.bureau_features.pushed_timestamp` is when the feature writer pushed the row to Feast.
+- `stream.application_features.pushed_timestamp` and `stream.bureau_features.pushed_timestamp` are the timestamps the
+  feature writer pushed the rows to Feast with.
 - Rows read by Debezium's first snapshot raise no alerts: they are history, not changes.
 - Debezium's heartbeat topic is `__debezium-heartbeat.homecredit`.
 - Delivery is at least once; consumers are idempotent (upsert by key, ignore an older `source_lsn`). Deletes and updates in
   the source are honoured. Offsets are committed only after the store accepted the batch.
 
-Feast (`ai_platform/features`, project `credit`): entity `applicant` (`sk_id_curr`); batch view `applicant_credit` from
-`gold.feat_applicant_credit` (ClickHouse offline store); stream view `applicant_bureau_realtime` fed by a push source; online
-store Redis; SQL registry in Postgres. For the six bureau features the API uses the stream value when it is newer than the
-batch row, and `GET /v1/features` reports which one in `bureau_source` (`batch` or `stream`). Feast silently drops a push
-whose timestamp is not newer than the stored one, so stream `event_timestamp` must strictly increase per key. Reads go to
-`feast-server.data-platform:6566` (API env `FEAST_SERVER_URL`), pushes to `feast-push.data-platform:6566`, which admits only
-the feature writer. Redis credentials: secret `feast-redis-credentials`. Training still uses the immutable snapshot of `gold`.
+Feast (`ai_platform/features`, project `credit`): entity `applicant` (`sk_id_curr`), online store Redis, SQL registry in
+Postgres, feature service `credit_underwriting` over three views, each with one producer:
+
+| View | Features | Producer |
+|---|---|---|
+| `applicant_application` | 30 application features | stream, push source `applicant_application_push` |
+| `applicant_bureau_realtime` | the 6 bureau features | stream, push source `applicant_bureau_push` |
+| `applicant_history` | 7 features of earlier loans | `materialize` from `gold.feat_applicant_credit` after dbt |
+
+An applicant is known once the application row is online. A view without a row means zero for the contract's non-nullable
+columns and null for the others, as in gold (`ai_platform/features/online.py`, used by every reader). Feast silently drops
+a push whose timestamp is not newer than the stored one, so a stream `event_timestamp` must strictly increase per key.
+Reads go to `feast-server.data-platform:6566` (env `FEAST_SERVER_URL`), which admits the transformer and `credit-mcp`;
+pushes go to `feast-push.data-platform:6566`, which admits only the feature writer. Redis credentials: secret
+`feast-redis-credentials`. Training still uses the immutable snapshot of `gold`.
 
 ## Object storage (any S3 API; SeaweedFS in-cluster, GCS interop in the cloud)
 
@@ -148,12 +164,25 @@ by `event_timestamp`: 70/15/15. Local paths work too (`file://` or a plain path)
   **one** sklearn Pipeline: binning → selector → classifier, taking raw feature columns. No separate transformer joblibs.
 - KFP pipeline `credit-underwriting-training`: validate_snapshot → train baseline/logreg/xgb/lgbm in parallel → select on
   validation ROC-AUC → evaluate winner once on test → register as `challenger`. Promotion to `champion` is a gated CI step.
-- KServe `InferenceService` `credit-scorer`, namespace `credit-serving`, V2 protocol, one V2 tensor per feature column;
-  outputs `probability_default` (FP64) and `decision` (INT64, 1 = decline).
-- Credit API: `credit-api.credit-serving:8000`; `POST /v1/predictions` `{instances:[{sk_id_curr?, ...features}]}`,
-  `POST /v1/predictions/by-id` `{sk_id_curr}`, `GET /v1/features/{sk_id_curr}`, `GET /healthz`, `GET /readyz`, `GET /metrics`.
-  Prediction item: `{request_id, sk_id_curr, probability_default, decision: "approve"|"decline", model_name, model_version}`.
-- Tracing: OTLP to `OTEL_EXPORTER_OTLP_ENDPOINT` (`http://otel-collector.monitoring:4317`).
+- KServe `InferenceService` `credit-scorer`, namespace `credit-serving`: a transformer in front of the predictor. It is
+  the only scoring interface: `credit-scorer.credit-serving.svc.cluster.local` inside the cluster (through Knative's local
+  gateway), `credit-scorer.ducdh.com` outside (private networks, `:predict` only).
+- `POST /v1/models/credit-scorer:predict` with `{"instances": [{"sk_id_curr": 100001}]}` (1 to 100) returns
+  `{"predictions": [{request_id, sk_id_curr, probability_default, decision: "approve"|"decline", model_name,
+  model_version}]}`. Feature values from the caller are not accepted. 400: a malformed request or an applicant whose
+  application has not reached the feature store (the whole request fails). 503: the feature store or the predictor is
+  unavailable. 500: any other failure.
+- The transformer logs each prediction with its features to `ops.prediction_log` after answering; a failure there never
+  fails a prediction. Prometheus metrics on its port 8080: `credit_scorer_requests_total{status}`,
+  `credit_scorer_request_seconds`, `credit_scorer_predictions_total{decision}`,
+  `credit_scorer_prediction_log_failures_total`.
+- Predictor (internal): V2 protocol, one tensor per feature column; outputs `probability_default` (FP64) and `decision`
+  (INT64, 1 = decline). The model version is also in the response `parameters`, because KServe's client drops
+  `model_version`.
+- Tracing: OTLP to `OTEL_EXPORTER_OTLP_ENDPOINT` (`http://otel-collector.monitoring:4317`), W3C trace context. Services
+  `credit-scorer-transformer` (spans `predict`, `feature_fetch`, `predictor.infer`) and `credit-scorer`
+  (`model.predict`). No applicant data in spans. The collector also sends the AI spans to MLflow (experiment
+  `ai-traces`); the analytics agent records its own in `credit-analytics`.
 
 ## Agent platform (kagent 1.1, `api.kagent.dev/v1alpha3`, namespace `credit-agents`)
 
@@ -172,6 +201,8 @@ by `event_timestamp`: 70/15/15. Local paths work too (`file://` or a plain path)
   (status `pending`, `complete`, `rejected` or `incomplete`; the final decision is always a person's).
 - **Guarantees:** the score, features and citations in a stored review are copied by code from tool results, never from LLM
   text; a report that disagrees with its evidence is rejected. An agent only recommends: a person records the decision.
+  A review started by a risk alert waits until the online features show the change (an overdue sum above zero for
+  `new_overdue`, the bureau credit for `severe_delinquency`); if they never do, it is stored as `incomplete`.
 - **Evaluation:** `ai_platform/agents/evals` holds golden cases (grounding, tool choice, refusal, prompt injection) and runs in CI
   against recorded or live models.
 

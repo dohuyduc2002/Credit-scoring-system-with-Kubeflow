@@ -208,8 +208,8 @@ def reviews(app_db) -> list[tuple]:
         return conn.execute(query).fetchall()
 
 
-def test_alerts_are_reviewed_once_and_bad_ones_dead_lettered(topics, service, app_db, credit_api, model):
-    credit_api.bureau_source = "stream"
+def test_alerts_are_reviewed_once_and_bad_ones_dead_lettered(topics, service, app_db, serving, model):
+    serving.bureau_overdue = 1200.0
     good = topics.alert()
     topics.send(good)
     topics.send(good)  # at-least-once delivery: the same alert again
@@ -228,18 +228,18 @@ def test_alerts_are_reviewed_once_and_bad_ones_dead_lettered(topics, service, ap
     assert letters[0][1]["payload"] == b"not avro" and letters[0][1]["source_offset"] == 2
 
 
-def test_a_tool_outage_is_retried_then_dead_lettered(topics, service, app_db, credit_api):
-    credit_api.status = 500
+def test_a_tool_outage_is_retried_then_dead_lettered(topics, service, app_db, serving):
+    serving.status = 500
     topics.send(topics.alert())
     consume_until(make_worker(topics, service), topics, 1)
     [(_, letter)] = topics.dead_letters()
     assert letter["reason"].startswith("dependency_unavailable")
-    assert len([1 for method, *_ in credit_api.requests if method == "GET"]) == 3
+    assert [path for _, path, _ in serving.requests] == ["/get-online-features"] * 3
     assert reviews(app_db) == []
 
 
-def test_nothing_is_committed_while_the_database_is_down(topics, service, credit_api):
-    credit_api.bureau_source = "stream"
+def test_nothing_is_committed_while_the_database_is_down(topics, service, serving):
+    serving.bureau_overdue = 1200.0
     topics.send(topics.alert())
 
     def unreachable(*_):
@@ -265,9 +265,9 @@ def test_probe_reports_a_stalled_consumer(topics, service):
 
 
 def test_the_worker_process_reviews_an_alert_and_stops_on_sigterm(
-    topics, gateway, agent, review_db, app_db, credit_api, run_server, tmp_path
+    topics, gateway, agent, review_db, app_db, serving, run_server, tmp_path
 ):
-    credit_api.bureau_source = "stream"
+    serving.bureau_overdue = 1200.0
     info = psycopg.conninfo.conninfo_to_dict(app_db)
     port = free_port()
     env = os.environ | {

@@ -15,7 +15,7 @@ import httpx
 import psycopg
 import pytest
 
-from ai_platform.features import names
+from ai_platform.features import online
 from ai_platform.ml.contract import load_contract
 from tests.features import servers
 
@@ -32,7 +32,8 @@ os.environ["FEAST_USAGE"] = "False"
 
 
 def gold_rows(applicants: int = 40) -> list[dict]:
-    """Contract-shaped rows: applicant 1 is complete, applicant 2 has every nullable column null."""
+    """Contract-shaped rows: applicant 1 is complete, applicant 2 has every nullable column null
+    but the requested amount (Feast does not store a pushed row without any value)."""
     contract = load_contract()
     rng = random.Random(7)
     rows = []
@@ -45,7 +46,10 @@ def gold_rows(applicants: int = 40) -> list[dict]:
                 value = APPLIED_AT + timedelta(days=applicant, microseconds=applicant)
             elif column.name == "created_at":
                 value = datetime(2026, 1, 1, tzinfo=UTC)
-            elif column.nullable and (applicant == 2 or (applicant > 2 and rng.random() < 0.3)):
+            elif column.nullable and (
+                (applicant == 2 and column.name != "amt_credit")
+                or (applicant > 2 and rng.random() < 0.3)
+            ):
                 value = None
             elif column.type == "text":
                 value = rng.choice(["M", "Cash loans", "", "Ünïcode, 'quoted'"])
@@ -74,31 +78,34 @@ class Stack:
             contract.table, [[row[name] for name in columns] for row in rows], column_names=columns
         )
 
-    def read(self, *applicants: int) -> dict[str, dict]:
+    def _answer(self, applicant: int) -> dict:
         response = httpx.post(
             f"{self.read_url}/get-online-features",
-            json={
-                "feature_service": names.FEATURE_SERVICE,
-                "entities": {"sk_id_curr": list(applicants)},
-                "full_feature_names": True,
-            },
+            json=online.request_body(applicant),
             trust_env=False,
             timeout=20,
         )
         response.raise_for_status()
-        body = response.json()
+        return response.json()
+
+    def columns(self, applicant: int) -> dict[str, dict]:
+        """The feature server's answer by column, named view__feature."""
+        body = self._answer(applicant)
         return dict(zip(body["metadata"]["feature_names"], body["results"], strict=True))
 
-    def push(self, applicant: int, at: datetime, **values: float | None) -> None:
-        row = {"sk_id_curr": applicant, "event_timestamp": at.isoformat()}
-        row |= dict.fromkeys(names.BUREAU_FEATURES, 1.0) | values
+    def online(self, applicant: int) -> online.OnlineFeatures | None:
+        """The model input, assembled as the KServe transformer and the agents' tool do."""
+        contract = load_contract()
+        zero = {c.name for c in contract.columns if c.name in contract.features and not c.nullable}
+        return online.assemble(self._answer(applicant), contract.numeric, zero)
+
+    def push(self, source: str, rows: list[dict]) -> None:
+        """Rows of equal keys as the feature writer sends them."""
+        columns = {name: [row[name] for row in rows] for name in rows[0]}
+        columns["event_timestamp"] = [at.isoformat() for at in columns["event_timestamp"]]
         response = httpx.post(
             f"{self.push_url}/push",
-            json={
-                "push_source_name": names.PUSH_SOURCE,
-                "to": "online",
-                "df": {key: [value] for key, value in row.items()},
-            },
+            json={"push_source_name": source, "to": "online", "df": columns},
             trust_env=False,
             timeout=20,
         )

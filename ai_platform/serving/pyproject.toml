@@ -1,17 +1,22 @@
 [project]
-name = "credit-scorer-predictor"
+name = "credit-scorer"
 version = "0.1.0"
-description = "KServe predictor for the credit underwriting pipeline"
+description = "KServe transformer and predictor for the credit underwriting pipeline"
 requires-python = "==3.12.*"
 dependencies = [
     "boto3>=1.45",
     "cloudpickle>=3.1",
+    "httpx>=0.29",
     "kserve==0.21.0",
     "lightgbm==4.7.0",
     "mlflow==3.19.0",
     "numpy>=2.5,<2.6",
+    "opentelemetry-exporter-otlp-proto-grpc==1.46.2",
+    "opentelemetry-sdk==1.46.2",
     "optbinning==1.1.0",
     "pandas==2.3.3",
+    "prometheus-client>=0.23",
+    "psycopg[binary,pool]>=3.3",
     "pyyaml>=6",
     "scikit-learn==1.10.0",
     "xgboost==3.5.0",

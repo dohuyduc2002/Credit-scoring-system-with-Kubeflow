@@ -2,8 +2,8 @@
 
 The stock server also exposes writes and materialisation on the same port, and its
 authentication needs OIDC or Kubernetes RBAC. Two deployments split the surface instead:
-``read`` for the Credit API and ``push`` for the feature writer, each with its own
-NetworkPolicy.
+``read`` for the model's transformer and the agents' tool, ``push`` for the feature writer,
+each with its own NetworkPolicy.
 """
 
 from __future__ import annotations

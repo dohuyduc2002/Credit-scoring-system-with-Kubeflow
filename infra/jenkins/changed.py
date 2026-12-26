@@ -19,7 +19,6 @@ COMPONENTS = (
 IMAGES = {
     "credit-ml": "ai_platform/ml/Dockerfile",
     "credit-scorer": "ai_platform/serving/Dockerfile",
-    "credit-api": "ai_platform/inference/Dockerfile",
     "credit-agents": "ai_platform/agents/Dockerfile",
     "credit-analytics": "ai_platform/analytics/Dockerfile",
     "credit-features": "ai_platform/features/Dockerfile",
@@ -34,7 +33,7 @@ EVERYTHING = ("versions.yaml", "Makefile", "Jenkinsfile", "pytest.ini")
 # Path prefix -> suites besides "infra", which always runs. The first match wins.
 RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("data_platform/metadata/", ("orchestration",)),
-    ("data_platform/contracts/", ("data", "ml", "features", "streaming", "integration")),
+    ("data_platform/contracts/", ("data", "ml", "features", "streaming", "agents", "integration")),
     ("data_platform/orchestration/", ("orchestration",)),
     # The analytics image copies the Metabase publisher.
     ("data_platform/bi/", ("orchestration", "analytics")),
@@ -59,12 +58,16 @@ RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("infra/kubernetes/agent-gateway/", ("agents", "integration")),
     ("infra/kubernetes/llm-gateway/", ("agents", "integration")),
     ("infra/helm/kagent/", ("agents",)),
-    ("ai_platform/ml/contract.py", ("ml", "features", "orchestration", "integration")),
+    ("ai_platform/ml/contract.py", ("ml", "features", "orchestration", "agents", "integration")),
     ("ai_platform/ml/", ("ml", "orchestration", "integration")),
+    # The transformer and the agents' tool read the online store with these.
+    ("ai_platform/features/names.py", ("ml", "features", "orchestration", "agents", "integration")),
+    ("ai_platform/features/online.py", ("ml", "features", "orchestration", "agents", "integration")),
     ("ai_platform/features/", ("features", "orchestration", "integration")),
     ("tests/features/", ("features", "integration")),
+    # The agents' tests compare their score model with the transformer's.
+    ("ai_platform/serving/transformer.py", ("ml", "agents", "integration")),
     ("ai_platform/serving/", ("ml", "integration")),
-    ("ai_platform/inference/", ("ml", "integration")),
     ("ai_platform/__init__.py", ("data", "ml", "features", "agents", "analytics", "integration")),
     ("tests/ml/", ("ml",)),
     ("tests/integration/", ("integration",)),

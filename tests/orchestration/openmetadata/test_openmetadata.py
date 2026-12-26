@@ -186,7 +186,15 @@ def test_stream_lineage_links_source_topics_to_stream_tables():
         'credit_kafka."credit.bureau-features"',
         "credit_warehouse.default.stream.bureau_features",
     ) in edges
-    assert len(edges) == 6
+    assert (
+        'credit_kafka."homecredit.record.application"',
+        'credit_kafka."credit.application-features"',
+    ) in edges
+    assert (
+        'credit_kafka."credit.application-features"',
+        "credit_warehouse.default.stream.application_features",
+    ) in edges
+    assert len(edges) == 8
 
 
 def test_stream_lineage_reports_a_missing_topic():

@@ -1,4 +1,4 @@
-"""Score with the registered champion, bypassing the scorer and the API (ML environment).
+"""Score with the registered champion, bypassing the serving path (ML environment).
 
 stdin: {"snapshot": directory, "ids": [...]} to score snapshot rows, or {"rows": [features]}.
 stdout: {"probabilities": [...], "rows": [features]} in the order asked.

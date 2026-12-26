@@ -1,6 +1,10 @@
 """The streaming transformations, independent of Flink.
 
-Two keyed stages:
+The application, keyed by sk_id_curr: computes the thirty application features of
+gold.feat_applicant_credit from the changed row, exactly as dbt does
+(dbt/models/silver/applications.sql and dbt/models/gold/feat_applicant_credit.sql).
+
+The bureau history, in two keyed stages:
 
 * merge, keyed by sk_id_bureau: joins a bureau credit with its monthly balances, drops
   duplicate and out-of-order changes by LSN, and remembers deletes;
@@ -19,17 +23,84 @@ from datetime import UTC, datetime
 from functools import reduce
 from operator import add
 
+# The fields of the two feature topics, ai_platform/features/names.py for the code that must not
+# import it (the images of the job and the writer carry data_platform only; a test compares them).
+# Application features: numbers copied from the row ...
+APPLICATION_COPIED = (
+    "amt_income_total",
+    "amt_credit",
+    "amt_annuity",
+    "amt_goods_price",
+    "cnt_children",
+    "cnt_fam_members",
+    "region_population_relative",
+    "region_rating_client",
+)
+# ... years before the application, from the source's negative day offsets ...
+APPLICATION_YEARS = {
+    "age_years": "days_birth",
+    "employed_years": "days_employed",
+    "registration_years": "days_registration",
+    "id_publish_years": "days_id_publish",
+}
+EXT_SOURCES = ("ext_source_1", "ext_source_2", "ext_source_3")
+# ... and categories.
+APPLICATION_TEXTS = (
+    "name_contract_type",
+    "code_gender",
+    "flag_own_car",
+    "flag_own_realty",
+    "name_income_type",
+    "name_education_type",
+    "name_family_status",
+    "name_housing_type",
+    "occupation_type",
+    "organization_type",
+)
+APPLICATION_FEATURES = (
+    *APPLICATION_COPIED,
+    *APPLICATION_YEARS,
+    "own_car_age",
+    *EXT_SOURCES,
+    "ext_source_mean",
+    "credit_income_ratio",
+    "annuity_income_ratio",
+    "credit_goods_ratio",
+    *APPLICATION_TEXTS,
+)
+BUREAU_FEATURES = (
+    "bureau_loan_count",
+    "bureau_active_count",
+    "bureau_credit_sum",
+    "bureau_debt_sum",
+    "bureau_overdue_sum",
+    "bureau_days_credit_max",
+)
+# The source encodes "not applicable" as these values; silver turns them into nulls.
+DAYS_EMPLOYED_SENTINEL = 365243
+XNA_COLUMNS = ("code_gender", "organization_type")
+
 SEVERE_STATUSES = ("3", "4", "5")
 SEVERE_THRESHOLD = 3.0
 ALERT_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "credit-platform/risk-alerts")
+# The captured tables. Their order is the order in which the job plans its Kafka sources, which
+# numbers the source operators in a savepoint: add new tables at the end.
 KEY_COLUMNS = {
     "bureau": ("sk_id_bureau", "sk_id_curr"),
     "bureau_balance": ("sk_id_bureau", "months_balance"),
+    "application": ("sk_id_curr",),
 }
 NUMERIC_COLUMNS = {
     "bureau": ("days_credit", "amt_credit_sum", "amt_credit_sum_debt", "amt_credit_sum_overdue"),
     "bureau_balance": (),
+    "application": (
+        *APPLICATION_COPIED,
+        *APPLICATION_YEARS.values(),
+        "own_car_age",
+        *EXT_SOURCES,
+    ),
 }
+TEXT_COLUMNS = {"application": APPLICATION_TEXTS}
 
 
 class MapDict(dict):
@@ -66,6 +137,9 @@ def parse_change(table: str, envelope: dict) -> Change:
     for column in NUMERIC_COLUMNS[table]:
         if not isinstance(row.get(column), int | float | None):
             raise ValueError(f"{column} is not a number")
+    for column in TEXT_COLUMNS.get(table, ()):
+        if not isinstance(row.get(column), str | None):
+            raise ValueError(f"{column} is not a string")
     source = envelope.get("source") or {}
     if not isinstance(source.get("lsn"), int):
         raise ValueError("source.lsn is missing")
@@ -83,6 +157,70 @@ def alert(rule: str, key: str, sk_id_curr: int, value: float, threshold: float,
         "threshold": threshold,
         "event_timestamp": ts_us,
     }
+
+
+# --- the application: keyed by sk_id_curr ---------------------------------------------------
+
+
+def _ratio(numerator: float | None, denominator: float | None) -> float | None:
+    """``numerator / nullIf(denominator, 0)``."""
+    if numerator is None or denominator is None or denominator == 0:
+        return None
+    return numerator / denominator
+
+
+def application_features(row: dict) -> dict:
+    """The application features of a row of record.application.
+
+    Bit for bit what dbt computes, so that the model is served what it was trained on
+    (tests/data_platform/test_feature_parity.py).
+    """
+
+    def number(column: str) -> float | None:
+        value = row.get(column)
+        return None if value is None else float(value)
+
+    features: dict = {
+        name: number(name) for name in (*APPLICATION_COPIED, "own_car_age", *EXT_SOURCES)
+    }
+    for name, column in APPLICATION_YEARS.items():
+        days = row.get(column)
+        if column == "days_employed" and days == DAYS_EMPLOYED_SENTINEL:
+            days = None
+        features[name] = None if days is None else -days / 365.25
+    # Added left to right, as the SQL does; the built-in sum() would compensate the rounding.
+    known = [features[name] for name in EXT_SOURCES if features[name] is not None]
+    features["ext_source_mean"] = reduce(add, known) / len(known) if known else None
+    income, credit = features["amt_income_total"], features["amt_credit"]
+    features["credit_income_ratio"] = _ratio(credit, income)
+    features["annuity_income_ratio"] = _ratio(features["amt_annuity"], income)
+    features["credit_goods_ratio"] = _ratio(credit, features["amt_goods_price"])
+    for name in APPLICATION_TEXTS:
+        value = row.get(name)
+        features[name] = None if value == "XNA" and name in XNA_COLUMNS else value
+    return features
+
+
+def apply_application(version, change: Change) -> Iterator[tuple[str, object]]:
+    """Yield ("features", record) or ("duplicate", None). `version` maps 0 to the LSN of the
+    newest change applied, a delete included.
+
+    A delete publishes nothing: a row cannot be removed from the online store by a push, so the
+    last one pushed stays. Its LSN is remembered against older changes delivered again.
+    """
+    seen = version.get(0)
+    if seen is not None and change.lsn <= seen:
+        yield "duplicate", None
+        return
+    version.put(0, change.lsn)
+    if change.op == "d":
+        return
+    record = {
+        "sk_id_curr": change.row["sk_id_curr"],
+        "event_timestamp": change.ts_us,
+        "source_lsn": change.lsn,
+    }
+    yield "features", record | application_features(change.row)
 
 
 # --- stage 1: keyed by sk_id_bureau -------------------------------------------------------

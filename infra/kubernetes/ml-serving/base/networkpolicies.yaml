@@ -1,24 +1,22 @@
+# Knative traffic reaches the pods from the activator or a gateway, never from the caller itself:
+# who may call is decided at the local gateway, below. KServe labels the pods of each component.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: credit-api
+  name: credit-scorer-transformer
   namespace: credit-serving
 spec:
   podSelector:
-    matchLabels: {app: credit-api}
+    matchLabels: {serving.kserve.io/inferenceservice: credit-scorer, component: transformer}
   policyTypes: [Ingress, Egress]
   ingress:
     - from:
         - namespaceSelector:
-            matchLabels: {kubernetes.io/metadata.name: platform-ingress}
+            matchLabels: {kubernetes.io/metadata.name: knative-serving}
         - namespaceSelector:
-            matchLabels: {kubernetes.io/metadata.name: credit-agents}
-        - namespaceSelector:
-            matchLabels: {kubernetes.io/metadata.name: data-platform}
+            matchLabels: {kubernetes.io/metadata.name: istio-system}
         - namespaceSelector:
             matchLabels: {kubernetes.io/metadata.name: monitoring}
-      ports:
-        - {protocol: TCP, port: 8000}
   egress:
     - to:
         - namespaceSelector:
@@ -29,24 +27,31 @@ spec:
     - to:
         - namespaceSelector:
             matchLabels: {kubernetes.io/metadata.name: data-platform}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: feast-server}
+      ports:
+        - {protocol: TCP, port: 6566}
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: data-platform}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: app-postgres}
       ports:
         - {protocol: TCP, port: 5432}  # prediction log
-        - {protocol: TCP, port: 6566}  # feast-server
-    # The scorer is reached through Knative's cluster-local gateway or activator.
+    # The predictor, through Knative's local gateway.
     - to:
         - namespaceSelector:
             matchLabels: {kubernetes.io/metadata.name: istio-system}
-        - namespaceSelector:
-            matchLabels: {kubernetes.io/metadata.name: knative-serving}
-        - namespaceSelector:
-            matchLabels: {kubernetes.io/metadata.name: credit-serving}
+          podSelector:
+            matchLabels: {app: cluster-local-gateway}
+      ports:
+        - {protocol: TCP, port: 8081}
     - to:
         - namespaceSelector:
             matchLabels: {kubernetes.io/metadata.name: monitoring}
       ports:
         - {protocol: TCP, port: 4317}
 ---
-# Knative traffic arrives from the activator or the cluster-local gateway.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -54,7 +59,7 @@ metadata:
   namespace: credit-serving
 spec:
   podSelector:
-    matchLabels: {serving.kserve.io/inferenceservice: credit-scorer}
+    matchLabels: {serving.kserve.io/inferenceservice: credit-scorer, component: predictor}
   policyTypes: [Ingress, Egress]
   ingress:
     - from:
@@ -76,6 +81,11 @@ spec:
             matchLabels: {kubernetes.io/metadata.name: mlflow}
       ports:
         - {protocol: TCP, port: 5000}
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: monitoring}
+      ports:
+        - {protocol: TCP, port: 4317}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -121,8 +131,20 @@ spec:
   policyTypes: [Ingress]
   ingress:
     - from:
+        # The transformer, calling the predictor.
         - namespaceSelector:
             matchLabels: {kubernetes.io/metadata.name: credit-serving}
+          podSelector:
+            matchLabels: {serving.kserve.io/inferenceservice: credit-scorer, component: transformer}
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: credit-agents}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: credit-mcp}
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: data-platform}
+        # The external route of ../../gateway.
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: platform-ingress}
         - namespaceSelector:
             matchLabels: {kubernetes.io/metadata.name: llm-gateway}
       ports:

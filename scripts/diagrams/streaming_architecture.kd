@@ -24,6 +24,7 @@ diagram:
         debezium: {name: "Debezium|loan-system-source", type: diagrams.onprem.queue.Kafka, ref: "k8s:KafkaConnector/loan-system-source"}
         source_topics: {name: "homecredit.record.*|application, bureau,|bureau_balance", type: diagrams.onprem.queue.Kafka, ref: "k8s:KafkaTopic/source-bureau", shown_as: "homecredit.record"}
         merged: {name: "credit.bureau-merged", type: diagrams.onprem.queue.Kafka, ref: "k8s:KafkaTopic/bureau-merged", shown_as: "bureau-merged"}
+        applications: {name: "credit.application-features", type: diagrams.onprem.queue.Kafka, ref: "k8s:KafkaTopic/application-features", shown_as: "application-features"}
         features: {name: "credit.bureau-features", type: diagrams.onprem.queue.Kafka, ref: "k8s:KafkaTopic/bureau-features", shown_as: "bureau-features"}
         alerts: {name: "credit.risk-alerts", type: diagrams.onprem.queue.Kafka, ref: "k8s:KafkaTopic/risk-alerts", shown_as: "risk-alerts"}
         dlq: {name: "credit.dlq|bad records from Flink,|the sink, feature-writer|and the review worker", type: diagrams.onprem.queue.Kafka, ref: "k8s:KafkaTopic/dead-letters", shown_as: "credit.dlq"}
@@ -34,7 +35,7 @@ diagram:
       <<: *namespace
       name: flink
       nodes:
-        job: {name: "bureau-merge|PyFlink job, state|checkpoints on SeaweedFS", type: diagrams.onprem.analytics.Flink, ref: "k8s:FlinkDeployment/bureau-merge"}
+        job: {name: "bureau-merge|PyFlink job: application|and bureau features; state|on SeaweedFS", type: diagrams.onprem.analytics.Flink, ref: "k8s:FlinkDeployment/bureau-merge"}
     stores:
       <<: *namespace
       name: data-platform
@@ -53,11 +54,13 @@ diagram:
     - {from: flink.job, to: kafka.alerts, color: "#D9730D"}
     - {from: flink.job, to: kafka.merged, color: "#D9730D"}
     - {from: flink.job, to: kafka.features, color: "#D9730D"}
+    - {from: flink.job, to: kafka.applications, color: "#D9730D"}
+    - {from: kafka.applications, to: stores.writer, color: "#D9730D"}
     - {from: kafka.alerts, to: worker, label: "alerts", color: "#D9730D"}
     - {from: kafka.merged, to: kafka.sink, color: "#D9730D"}
     - {from: kafka.sink, to: stores.clickhouse, label: "bureau_merged", color: "#D9730D"}
     - {from: kafka.features, to: stores.writer, color: "#D9730D"}
-    - {from: stores.writer, to: stores.clickhouse, label: "bureau_features", color: "#D9730D"}
+    - {from: stores.writer, to: stores.clickhouse, label: "both feature tables", color: "#D9730D"}
     - {from: stores.writer, to: stores.push, color: "#D9730D"}
     - {from: stores.push, to: stores.redis, color: "#D9730D"}
     - {from: stores.redis, to: stores.feast, color: "#1A7F37", arrow: back}

@@ -374,8 +374,9 @@ class Stack:
              "HEARTBEAT_FILE": str(self.work / "writer.alive")},
         )  # fmt: skip
 
-    def online(self) -> dict[int, dict]:
-        return {int(k): v for k, v in http(f"{self.store_url}/rows").items()}
+    def online(self, source: str = "applicant_bureau_push") -> dict[int, dict]:
+        rows = http(f"{self.store_url}/rows").get(source, {})
+        return {int(k): v for k, v in rows.items()}
 
     # --- Kafka ---------------------------------------------------------------------------
 

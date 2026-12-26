@@ -1,1 +1,1 @@
-"""AI platform: model training, serving, the Credit API and agents."""
+"""AI platform: model training, serving, the scorer and agents."""

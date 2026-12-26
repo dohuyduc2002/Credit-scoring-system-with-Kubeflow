@@ -414,6 +414,10 @@ step_airflow() {
 step_mlflow() {
   release mlflow mlflow https://community-charts.github.io/helm-charts mlflow \
     "$(version mlflow_helm_chart)" -f "$INFRA/helm/mlflow/values.yaml" --wait
+  # The collector writes the gateway's, the agents' and model serving's traces to experiment 0, which
+  # every MLflow database has. Only its name changes here, from "Default".
+  kubectl exec -n mlflow deployment/mlflow -- env MLFLOW_DISABLE_TELEMETRY=true python -c \
+    'from mlflow import MlflowClient; MlflowClient("http://127.0.0.1:5000").rename_experiment("0", "ai-traces")'
 }
 
 step_openmetadata() {

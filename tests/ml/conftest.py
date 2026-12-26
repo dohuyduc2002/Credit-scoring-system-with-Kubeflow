@@ -1,5 +1,5 @@
-"""Synthetic snapshot, one real (small) training run, a throwaway PostgreSQL and a stub feature
-server (tests/features runs the real one)."""
+"""Synthetic snapshot, one real (small) training run, a throwaway PostgreSQL, a stub feature server
+(tests/features runs the real one), an OTLP collector and the two KServe processes of the scorer."""
 
 from __future__ import annotations
 
@@ -14,16 +14,24 @@ import sys
 import tempfile
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import grpc
 import httpx
 import mlflow
 import numpy as np
 import pandas as pd
 import pytest
+from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceResponse
+from opentelemetry.proto.collector.trace.v1.trace_service_pb2_grpc import (
+    TraceServiceServicer,
+    add_TraceServiceServicer_to_server,
+)
 
+from ai_platform.features import names
 from ai_platform.ml.contract import load_contract
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -134,39 +142,88 @@ def free_port() -> int:
         return sock.getsockname()[1]
 
 
+class Collector(TraceServiceServicer):
+    """OTLP/gRPC receiver that keeps (service name, span)."""
+
+    def __init__(self) -> None:
+        self.spans: list[tuple[str, object]] = []
+        self.server = grpc.server(ThreadPoolExecutor(max_workers=2))
+        add_TraceServiceServicer_to_server(self, self.server)
+        self.url = f"http://127.0.0.1:{self.server.add_insecure_port('127.0.0.1:0')}"
+        self.server.start()
+
+    def Export(self, request, context):
+        for resource in request.resource_spans:
+            values = {a.key: a.value.string_value for a in resource.resource.attributes}
+            for scope in resource.scope_spans:
+                self.spans += [(values.get("service.name"), span) for span in scope.spans]
+        return ExportTraceServiceResponse()
+
+
 @pytest.fixture(scope="session")
-def predictor(trained):
-    """The KServe predictor as its own process, loading the champion from the registry."""
+def collector():
+    found = Collector()
+    yield found
+    found.server.stop(None)
+
+
+def serve_process(module: list[str], ready: str, env: dict[str, str]):
+    """`python -m module` from the repository root on a free port, until `ready` answers 200."""
     port = free_port()
     process = subprocess.Popen(
-        [
-            sys.executable,
-            "-m",
-            "ai_platform.serving",
-            "--model_name=credit-scorer",
-            "--model_uri=models:/credit-underwriting@champion",
-            f"--http_port={port}",
-        ],
+        [sys.executable, "-m", *module, f"--http_port={port}"],
         cwd=ROOT,
-        env={**os.environ, "MLFLOW_TRACKING_URI": trained["tracking_uri"]},
+        env={**os.environ, **env},
     )
     url = f"http://127.0.0.1:{port}"
     try:
         for _ in range(120):
             if process.poll() is not None:
-                raise RuntimeError("predictor exited during start-up")
+                raise RuntimeError(f"{module[0]} exited during start-up")
             try:
-                if httpx.get(f"{url}/v2/models/credit-scorer/ready").status_code == 200:
+                if httpx.get(f"{url}{ready}").status_code == 200:
                     break
             except httpx.TransportError:
                 pass
             time.sleep(0.5)
         else:
-            raise RuntimeError("predictor did not become ready")
+            raise RuntimeError(f"{module[0]} did not become ready")
         yield url
     finally:
         process.terminate()
         process.wait(timeout=30)
+
+
+def tracing_env(collector: Collector) -> dict[str, str]:
+    return {"OTEL_EXPORTER_OTLP_ENDPOINT": collector.url, "OTEL_BSP_SCHEDULE_DELAY": "100"}
+
+
+@pytest.fixture(scope="session")
+def predictor(trained, collector):
+    """The KServe predictor as its own process, loading the champion from the registry."""
+    yield from serve_process(
+        [
+            "ai_platform.serving",
+            "--model_name=credit-scorer",
+            "--model_uri=models:/credit-underwriting@champion",
+        ],
+        "/v2/models/credit-scorer/ready",
+        {"MLFLOW_TRACKING_URI": trained["tracking_uri"], **tracing_env(collector)},
+    )
+
+
+@pytest.fixture(scope="session")
+def transformer(predictor, feature_server, app_db, collector):
+    """The KServe transformer as its own process, in front of the predictor."""
+    yield from serve_process(
+        [
+            "ai_platform.serving.transformer",
+            "--model_name=credit-scorer",
+            f"--predictor_host={predictor.removeprefix('http://')}",
+        ],
+        "/v1/models/credit-scorer",
+        {"FEAST_SERVER_URL": feature_server.url, **tracing_env(collector)},
+    )
 
 
 @pytest.fixture(scope="session")
@@ -229,17 +286,17 @@ def app_db():
             os.environ.update(before)
 
 
-def feature_document(applicant: int, row: dict | None) -> dict:
-    """What /get-online-features answers for an applicant without pushed values."""
-    from ai_platform.features import names
-
-    contract = load_contract()
-    never, batch_at = "1970-01-01T00:00:00Z", "2025-01-01T00:00:00Z"
-    columns = {contract.key: (applicant, never)}
-    for name in contract.features:
-        columns[f"{names.BATCH_VIEW}__{name}"] = (row and row[name], batch_at if row else never)
-    for name in names.BUREAU_FEATURES:
-        columns[f"{names.STREAM_VIEW}__{name}"] = (None, never)
+def feature_document(applicant: int, row: dict | None, views=tuple(names.VIEWS)) -> dict:
+    """What /get-online-features answers. `views` are those holding a row of the applicant."""
+    never, pushed_at = "1970-01-01T00:00:00Z", "2025-01-01T00:00:00.000001Z"
+    columns = {"sk_id_curr": (applicant, never)}
+    for view, features in names.VIEWS.items():
+        present = row is not None and view in views
+        for name in features:
+            columns[f"{view}__{name}"] = (
+                row[name] if present else None,
+                pushed_at if present else never,
+            )
     return {
         "metadata": {"feature_names": list(columns)},
         "results": [
@@ -249,40 +306,65 @@ def feature_document(applicant: int, row: dict | None) -> dict:
     }
 
 
+class FeatureServer:
+    """Answers /get-online-features from `rows`; `expected` is the model input of an applicant."""
+
+    # An application without bureau record or earlier loans.
+    new_applicant = 200_000
+    # Answered with an error status.
+    broken_applicant = 500_000
+
+    def __init__(self) -> None:
+        frame = synthetic_frame(50, seed=7).astype(object)
+        frame = frame.where(frame.notna(), None)
+        contract = load_contract()
+        self.rows = {
+            int(record[contract.key]): {name: record[name] for name in contract.features}
+            for record in frame.to_dict("records")
+        }
+        self.rows[self.new_applicant] = self.rows[100_000]
+        self.requests: list[tuple[str, dict, dict]] = []
+        fake = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:
+                body = json.loads(self.rfile.read(int(self.headers["content-length"])))
+                fake.requests.append((self.path, body, dict(self.headers)))
+                applicant = body["entities"]["sk_id_curr"][0]
+                status = 500 if applicant == fake.broken_applicant else 200
+                payload = json.dumps(fake.document(applicant)).encode()
+                self.send_response(status)
+                self.send_header("content-type", "application/json")
+                self.send_header("content-length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+            def log_message(self, *args) -> None:
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+
+    def document(self, applicant: int) -> dict:
+        views = (names.APPLICATION_VIEW,) if applicant == self.new_applicant else tuple(names.VIEWS)
+        return feature_document(applicant, self.rows.get(applicant), views)
+
+    def expected(self, applicant: int) -> dict:
+        """The gold row: without bureau record or earlier loans, counts and sums are zero."""
+        row = dict(self.rows[applicant])
+        if applicant == self.new_applicant:
+            for column in load_contract().columns:
+                if column.name in names.BUREAU_FEATURES + names.HISTORY_FEATURES:
+                    row[column.name] = None if column.nullable else 0.0
+        return row
+
+
 @pytest.fixture(scope="session")
 def feature_server():
-    frame = synthetic_frame(50, seed=7).astype(object)
-    frame = frame.where(frame.notna(), None)
-    contract = load_contract()
-    rows = {
-        int(record[contract.key]): {name: record[name] for name in contract.features}
-        for record in frame.to_dict("records")
-    }
-
-    class Handler(BaseHTTPRequestHandler):
-        def reply(self, body: dict) -> None:
-            payload = json.dumps(body).encode()
-            self.send_response(200)
-            self.send_header("content-type", "application/json")
-            self.send_header("content-length", str(len(payload)))
-            self.end_headers()
-            self.wfile.write(payload)
-
-        def do_GET(self) -> None:
-            self.reply({})
-
-        def do_POST(self) -> None:
-            body = json.loads(self.rfile.read(int(self.headers["content-length"])))
-            applicant = body["entities"][contract.key][0]
-            self.reply(feature_document(applicant, rows.get(applicant)))
-
-        def log_message(self, *args) -> None:
-            pass
-
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    yield f"http://127.0.0.1:{server.server_port}"
-    server.shutdown()
+    fake = FeatureServer()
+    yield fake
+    fake.server.shutdown()
 
 
 @pytest.fixture

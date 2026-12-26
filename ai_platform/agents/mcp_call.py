@@ -23,7 +23,7 @@ def result_data(result: CallToolResult) -> dict:
     text = result.content[0].text if result.content else ""
     if not result.is_error:
         # The text block is the server's JSON as written. agentgateway re-parses structuredContent and can
-        # move a float by one ulp, so evidence read from it would differ from what the Credit API served.
+        # move a float by one ulp, so evidence read from it would differ from what the scorer answered.
         try:
             return json.loads(text)
         except ValueError:

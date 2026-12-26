@@ -1,4 +1,5 @@
-# Secrets (created by infra/install.sh): app-db-credentials (APP_DB_USER, APP_DB_PASSWORD).
+# Secrets (created by infra/install.sh): app-db-credentials (APP_DB_USER, APP_DB_PASSWORD), for the
+# transformer's prediction log.
 # Namespaces are set per resource: one NetworkPolicy belongs to istio-system.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
@@ -7,10 +8,7 @@ resources:
   - serviceaccounts.yaml
   - credit-scorer.yaml
   - credit-llm.yaml
-  - credit-api.yaml
   - networkpolicies.yaml
 images:
-  - name: docker.io/microwave1005/credit-api
-    newTag: "0.1.0"
   - name: docker.io/microwave1005/credit-scorer
     newTag: "0.1.0"

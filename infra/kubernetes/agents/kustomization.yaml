@@ -30,7 +30,9 @@ generatorOptions:
 configMapGenerator:
   - name: credit-agents-env
     literals:
-      - CREDIT_API_URL=http://credit-api.credit-serving.svc.cluster.local:8000
+      # The credit-scorer InferenceService (through Knative's local gateway) and Feast's online reads.
+      - SCORER_URL=http://credit-scorer.credit-serving.svc.cluster.local
+      - FEAST_SERVER_URL=http://feast-server.data-platform.svc.cluster.local:6566
       - APP_DB_HOST=app-postgres.data-platform.svc.cluster.local
       - APP_DB_PORT=5432
       - APP_DB_NAME=credit
@@ -56,6 +58,9 @@ configMapGenerator:
       - METABASE_URL=http://metabase.data-platform.svc.cluster.local:3000
       # The dashboard links an analyst opens.
       - METABASE_PUBLIC_URL=https://metabase.ducdh.com
+      # Traces of each analysis, prompts included, go to the experiment credit-analytics.
+      # ANALYTICS_TRACE_CONTENT=false (default true) keeps timings and token counts only.
+      - MLFLOW_TRACKING_URI=http://mlflow.mlflow:5000
   - name: credit-prompts
     files:
       - prompts/safety.md

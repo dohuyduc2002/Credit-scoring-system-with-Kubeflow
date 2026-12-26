@@ -60,8 +60,8 @@ diagram:
       name: credit-serving
       nodes:
         llm: {name: "credit-llm|KServe, vLLM|Qwen3-0.6B", icon: docs/architecture/diagrams/icons/kserve.png, ref: "k8s:InferenceService/credit-llm"}
-        api: {name: "credit-api|FastAPI", type: diagrams.k8s.compute.Deployment, ref: "k8s:Deployment/credit-api"}
-        scorer: {name: "credit-scorer|KServe", icon: docs/architecture/diagrams/icons/kserve.png, ref: "k8s:InferenceService/credit-scorer"}
+        transformer: {name: "transformer|credit-scorer, KServe", icon: docs/architecture/diagrams/icons/kserve.png, ref: "k8s:InferenceService/credit-scorer"}
+        predictor: {name: "predictor|credit-scorer, KServe", icon: docs/architecture/diagrams/icons/kserve.png, ref: "k8s:InferenceService/credit-scorer"}
     data:
       <<: *namespace
       name: data-platform
@@ -110,9 +110,10 @@ diagram:
     - {from: gateway.agentgateway, to: tools.credit_mcp, label: MCP, color: "#1A7F37"}
     - {from: gateway.agentgateway, to: tools.insights_mcp, label: MCP, color: "#1A7F37"}
 
-    - {from: tools.credit_mcp, to: serving.api, label: "features, score", color: "#1F6FEB"}
-    - {from: serving.api, to: serving.scorer, label: score, color: "#1F6FEB"}
-    - {from: serving.api, to: data.feast, color: "#1F6FEB"}
+    - {from: tools.credit_mcp, to: serving.transformer, label: "score", color: "#1F6FEB"}
+    - {from: serving.transformer, to: serving.predictor, color: "#1F6FEB"}
+    - {from: serving.transformer, to: data.feast, color: "#1F6FEB"}
+    - {from: tools.credit_mcp, to: data.feast, label: "features", color: "#1F6FEB"}
     - {from: tools.credit_mcp, to: data.chunks, label: search, color: "#1F6FEB"}
     - {from: tools.insights_mcp, to: data.metrics, color: "#1F6FEB"}
     - {from: tools.insights_mcp, to: data.drift, color: "#1F6FEB"}

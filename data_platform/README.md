@@ -1,8 +1,8 @@
 # Data platform
 
 Synthetic Home Credit data, the `bronze` loader, the dbt project `credit_platform`
-(silver, gold, SCD2 snapshot, MetricFlow semantic layer, the agents' search context), the training snapshot export and the
-copy of published metrics to Postgres. ClickHouse is the warehouse and dbt compute; PostgreSQL
+(silver, gold, SCD2 snapshot, MetricFlow semantic layer, the agents' search context), the training snapshot export, the
+copy of published metrics to Postgres and the stream that feeds the online feature store. ClickHouse is the warehouse and dbt compute; PostgreSQL
 holds application state. Names follow [the platform contract](../docs/architecture/PLATFORM_CONTRACT.md).
 
 | Path | Contents |
@@ -12,6 +12,7 @@ holds application state. Names follow [the platform contract](../docs/architectu
 | `ingestion/sql/clickhouse/`, `ingestion/sql/app_db/` | warehouse and Postgres DDL |
 | `dbt/` | models, snapshot, tests, unit tests, exposures, semantic models and saved query |
 | `semantic/` | `semantic-mcp`: governed metrics and `search_context` over MCP |
+| `streaming/` | the loan system stand-in, the Flink job and the feature writer |
 | `contracts/` | gold table contracts (logical types) and their validator |
 
 ## Run
@@ -97,6 +98,29 @@ is rejected. Tables are replaced one at a time, so do not run dbt while a load i
   the old rows or the new ones, and grants stay.
 - `mf` reads `dbt/target/semantic_manifest.json` only, so leave `DBT_TARGET_PATH` unset for
   manual `mf` commands. `publish-metrics` works on a private copy of the project.
+
+## Online features
+
+The model reads its 43 features from Feast only. Each view has one producer
+(`ai_platform/features/names.py`), and the feature service `credit_underwriting` is all three:
+
+| View | Features | Producer |
+|---|---|---|
+| `applicant_application` | 30: the application and what is derived from it | CDC of `record.application` -> Flink -> `credit.application-features` -> feature writer -> Feast push |
+| `applicant_bureau_realtime` | 6: the bureau history | CDC of `record.bureau`, `record.bureau_balance` -> Flink -> `credit.bureau-features` -> feature writer -> Feast push |
+| `applicant_history` | 7: earlier loans with the lender | dp2 runs `materialize` from `gold.feat_applicant_credit` after dbt |
+
+- An applicant is known once the stream has delivered the application. A view without a row gives zero for counts and
+  sums and null for the rest, as gold does (`ai_platform/features/online.py`).
+- The application features are computed twice, by dbt and by `streaming/core.py`.
+  `tests/data_platform/test_feature_parity.py` holds them to the same bits: change both together.
+- The writer records each row in ClickHouse (`stream.application_features`, `stream.bureau_features`) before it pushes
+  it, and moves the pushed timestamp forward where needed, because Feast drops a push that is not newer.
+- A deleted application keeps its last online row: a push cannot delete.
+- Feast 0.69 stores nothing, yet answers 200, when no row of a push has any value. Only an application that states
+  nothing at all can be lost this way.
+- A lost online store: run `materialize`, then stop the writer and reset the consumer group `feature-writer` to the
+  earliest offsets. Both feature topics are compacted, so they still hold the last row of every applicant.
 
 ## Search context for agents
 

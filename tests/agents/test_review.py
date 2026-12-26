@@ -52,16 +52,18 @@ def tampered(change):
     return respond
 
 
-def test_a_review_stores_tool_evidence_report_and_revisions(api, agent, model, credit_api):
+def test_a_review_stores_tool_evidence_report_and_revisions(api, agent, model, serving):
     request_id = str(uuid.uuid4())
     response = create(api, request_id=request_id, question="What should I check?")
     assert response.status_code == 201, response.text
     row = response.json()
     assert (row["status"], row["status_reasons"]) == ("complete", [])
-    assert row["probability_default"] == float(credit_api.probability)
+    assert row["probability_default"] == float(serving.probability)
     assert row["recommendation"] == "approve" == row["evidence"]["score"]["decision"]
     assert row["final_decision"] is None and row["requested_by"] == "alice"
-    assert row["evidence"]["features"]["bureau_source"] == "batch" and row["evidence"]["stale"] is False
+    # No alert started this review, so there is no change the features would have to show.
+    assert row["evidence"]["features"]["features"]["bureau_overdue_sum"] == 0.0
+    assert row["evidence"]["stale"] is False
     assert "code_gender" not in row["evidence"]["features"]["features"]
     assert {c["chunk_id"] for c in row["report"]["citations"]} <= {
         p["chunk_id"] for p in row["evidence"]["passages"]
@@ -143,33 +145,52 @@ def test_a_slow_agent_times_out_as_incomplete(service, model):
     assert row["status"] == "incomplete" and row["evidence"]
 
 
-def test_unknown_applicant_and_tool_outage(api, service, credit_api):
+def test_unknown_applicant_and_tool_outage(api, service, serving):
     request_id = str(uuid.uuid4())
     assert create(api, sk_id=404404, request_id=request_id).status_code == 404
-    credit_api.status = 500
+    serving.status = 500
     failed = create(api, request_id=request_id)
     assert failed.status_code == 503 and "internal-secret" not in failed.text
-    credit_api.status = 200
+    serving.status = 200
     recovered = create(api, request_id=request_id)
     assert recovered.status_code == 201 and recovered.json()["status"] == "complete"
 
 
-def test_a_stream_alert_waits_for_the_stream_features(service, credit_api):
-    credit_api.bureau_source, credit_api.batch_lookups = "stream", 2
-    event = alert()
+def lookups(serving) -> int:
+    """Online store reads: the service's own while it waits, then one by the agent."""
+    return sum(path == "/get-online-features" for _, path, _ in serving.requests)
+
+
+def reviewed(service, event):
     row, _ = service.review("alert", event["alert_id"], 100002, "Review sk_id_curr 100002.", "a", event)
+    return row
+
+
+@pytest.mark.parametrize("rule", ["new_overdue", "severe_delinquency"])
+def test_an_alert_waits_until_the_online_store_shows_its_change(service, serving, rule):
+    serving.bureau_pending, serving.bureau_overdue = 2, 1200.0
+    row = reviewed(service, alert(rule=rule))
     assert row["status"] == "complete" and row["evidence"]["stale"] is False
-    assert row["evidence"]["features"]["bureau_source"] == "stream"
-    lookups = [path for method, path, _ in credit_api.requests if method == "GET"]
-    assert len(lookups) >= 3
+    assert row["evidence"]["features"]["features"]["bureau_overdue_sum"] == 1200.0
+    assert lookups(serving) == 3 + 1
 
 
-def test_features_still_from_batch_are_recorded_as_stale(service):
-    event = alert()
-    row, _ = service.review("alert", event["alert_id"], 100002, "Review sk_id_curr 100002.", "a", event)
+@pytest.mark.parametrize(("rule", "pending"), [("new_overdue", 0), ("severe_delinquency", 100)])
+def test_an_alert_the_online_store_never_shows_is_recorded_as_stale(service, serving, rule, pending):
+    serving.bureau_pending = pending
+    event = alert(rule=rule)
+    row = reviewed(service, event)
     assert row["status"] == "incomplete" and row["status_reasons"][0].startswith("stale evidence")
-    assert row["evidence"]["stale"] is True and row["evidence"]["features"]["bureau_source"] == "batch"
+    assert row["evidence"]["stale"] is True
+    assert lookups(serving) == 4 + 1
     duplicate, produced = service.review(
         "alert", event["alert_id"], 100002, "Review sk_id_curr 100002.", "a", event
     )
     assert not produced and duplicate["attempts"] == 1
+
+
+def test_a_delinquency_alert_needs_only_the_bureau_credit(service, serving):
+    # The monthly status is no model feature, so nothing in the features has to change.
+    row = reviewed(service, alert(rule="severe_delinquency"))
+    assert row["status"] == "complete" and row["evidence"]["stale"] is False
+    assert lookups(serving) == 1 + 1

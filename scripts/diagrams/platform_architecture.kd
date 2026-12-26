@@ -23,6 +23,7 @@ diagram:
         debezium: {name: "Debezium|Kafka Connect", type: diagrams.onprem.queue.Kafka, ref: "k8s:KafkaConnector/loan-system-source", shown_as: Debezium}
         source_topics: {name: "homecredit.record.*|change events, Avro", type: diagrams.onprem.queue.Kafka, ref: "k8s:KafkaTopic/source-bureau", shown_as: homecredit.record}
         merged: {name: "credit.bureau-merged", type: diagrams.onprem.queue.Kafka, ref: "k8s:KafkaTopic/bureau-merged"}
+        applications: {name: "credit.application-features", type: diagrams.onprem.queue.Kafka, ref: "k8s:KafkaTopic/application-features"}
         features: {name: "credit.bureau-features", type: diagrams.onprem.queue.Kafka, ref: "k8s:KafkaTopic/bureau-features"}
         alerts: {name: "credit.risk-alerts", type: diagrams.onprem.queue.Kafka, ref: "k8s:KafkaTopic/risk-alerts"}
         sink: {name: "ClickHouse sink|Kafka Connect", type: diagrams.onprem.queue.Kafka, ref: "k8s:KafkaConnector/bureau-merged-clickhouse", shown_as: ClickHouse sink}
@@ -44,7 +45,7 @@ diagram:
         metabase: {name: "Metabase", type: diagrams.onprem.analytics.Metabase, ref: "k8s:Deployment/metabase"}
         catalog: {name: "Airflow: catalog|metadata ingestion", type: diagrams.onprem.workflow.Airflow, ref: "dag:openmetadata_ingestion", shown_as: metadata ingestion}
         dp3: {name: "Airflow: snapshot|training data", type: diagrams.onprem.workflow.Airflow, ref: "dag:dp3_training_snapshot", shown_as: snapshot}
-        materialize: {name: "Feast materialize|run by Airflow", type: diagrams.onprem.workflow.Airflow, ref: "dag:dp2_bronze_to_gold.materialize_features"}
+        materialize: {name: "Feast materialize|loan history, by Airflow", type: diagrams.onprem.workflow.Airflow, ref: "dag:dp2_bronze_to_gold.materialize_features"}
         writer: {name: "feature-writer", type: diagrams.k8s.compute.Deployment, ref: "k8s:Deployment/feature-writer"}
         push: {name: "feast-push|write only", type: diagrams.k8s.compute.Deployment, ref: "k8s:Deployment/feast-push"}
         redis: {name: "Redis|Feast online store", type: diagrams.onprem.inmemory.Redis, ref: "k8s:StatefulSet/feast-redis", shown_as: Redis}
@@ -67,8 +68,8 @@ diagram:
       <<: *namespace
       name: credit-serving
       nodes:
-        scorer: {name: "credit-scorer|KServe", icon: docs/architecture/diagrams/icons/kserve.png, ref: "k8s:InferenceService/credit-scorer"}
-        api: {name: "credit-api|FastAPI", type: diagrams.k8s.compute.Deployment, ref: "k8s:Deployment/credit-api"}
+        predictor: {name: "predictor|credit-scorer, KServe", icon: docs/architecture/diagrams/icons/kserve.png, ref: "k8s:InferenceService/credit-scorer"}
+        transformer: {name: "transformer|credit-scorer, KServe", icon: docs/architecture/diagrams/icons/kserve.png, ref: "k8s:InferenceService/credit-scorer"}
         llm: {name: "credit-llm|KServe, vLLM", icon: docs/architecture/diagrams/icons/kserve.png, ref: "k8s:InferenceService/credit-llm"}
     ingress:
       <<: *namespace
@@ -113,6 +114,8 @@ diagram:
     - {from: kafka.source_topics, to: flink.job, color: "#D9730D"}
     - {from: flink.job, to: kafka.merged, color: "#D9730D"}
     - {from: flink.job, to: kafka.features, color: "#D9730D"}
+    - {from: flink.job, to: kafka.applications, color: "#D9730D"}
+    - {from: kafka.applications, to: data.writer, color: "#D9730D"}
     - {from: flink.job, to: kafka.alerts, color: "#D9730D"}
     - {from: kafka.merged, to: kafka.sink, color: "#D9730D"}
     - {from: kafka.sink, to: data.clickhouse, label: "stream", color: "#D9730D"}
@@ -124,13 +127,13 @@ diagram:
 
     - {from: data.dp3, to: ml.kfp, label: "snapshot on SeaweedFS", color: "#8250DF"}
     - {from: ml.kfp, to: ml.mlflow, label: register, color: "#8250DF"}
-    - {from: ml.mlflow, to: serving.scorer, label: "champion", color: "#8250DF"}
+    - {from: ml.mlflow, to: serving.predictor, label: "champion", color: "#8250DF"}
 
     - {from: client, to: ingress.istio, label: HTTPS, color: "#1A7F37"}
-    - {from: ingress.istio, to: serving.api, color: "#1A7F37"}
-    - {from: serving.api, to: serving.scorer, label: score, color: "#1A7F37"}
+    - {from: ingress.istio, to: serving.transformer, color: "#1A7F37"}
+    - {from: serving.transformer, to: serving.predictor, label: score, color: "#1A7F37"}
     - {from: data.redis, to: data.feast, color: "#1A7F37", arrow: back}
-    - {from: data.feast, to: serving.api, label: features, color: "#1A7F37", arrow: back}
+    - {from: data.feast, to: serving.transformer, label: features, color: "#1A7F37", arrow: back}
 
     - {from: analyst, to: agents.review_api, label: "requests, decides", color: "#CF222E"}
     - {from: agents.worker, to: agents.coordinator, label: A2A, color: "#CF222E"}
@@ -149,5 +152,6 @@ diagram:
     - {from: gateway.agentgateway, to: data.semantic, color: "#CF222E"}
     - {from: data.semantic, to: data.clickhouse, color: "#CF222E"}
     - {from: gateway.agentgateway, to: agents.mcp, label: MCP, color: "#CF222E"}
-    - {from: agents.mcp, to: serving.api, label: "features, score", color: "#CF222E"}
+    - {from: agents.mcp, to: serving.transformer, label: "score", color: "#CF222E"}
+    - {from: data.feast, to: agents.mcp, color: "#CF222E", arrow: back}
     - {from: agents.mcp, to: data.reviews, color: "#CF222E"}

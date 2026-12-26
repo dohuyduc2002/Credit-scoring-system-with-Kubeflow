@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import threading
@@ -20,14 +21,22 @@ import pytest
 from data_platform.generation.config import GeneratorConfig
 from data_platform.streaming import source
 from data_platform.streaming.codec import schema_text
+from data_platform.streaming.core import APPLICATION_FEATURES
 from data_platform.streaming.topics import (
     ALERTS_TOPIC,
+    APPLICATION_FEATURES_TOPIC,
     DLQ_TOPIC,
     FEATURES_TOPIC,
     MERGED_TOPIC,
     SOURCE_TOPICS,
 )
-from tests.streaming.e2e.parity import dbt_features, differences, stream_features
+from tests.streaming.e2e.parity import (
+    application_differences,
+    dbt_features,
+    differences,
+    stream_applications,
+    stream_features,
+)
 from tests.streaming.e2e.stack import ROOT, Stack, wait
 
 pytestmark = pytest.mark.e2e
@@ -84,13 +93,17 @@ def sql(statement: str, *params) -> list[tuple]:
 
 def assert_parity(stack: Stack, timeout: float = 120.0) -> dict[int, tuple]:
     """The stream converges to what dbt computes from the same rows, nulls included."""
-    expected = dbt_features(stack.work)
+    applications, expected = dbt_features(stack.work)
+
+    def differing() -> tuple[dict, dict]:
+        return application_differences(applications), differences(expected)
+
     try:
-        wait(lambda: not differences(expected), "parity with dbt", timeout)
+        wait(lambda: not any(differing()), "parity with dbt", timeout)
     except AssertionError:
-        raise AssertionError(f"stream differs from dbt: {differences(expected)}") from None
+        raise AssertionError(f"stream differs from dbt: {differing()}") from None
     stack.checkpoint_twice()
-    assert differences(expected) == {}
+    assert differing() == ({}, {})
     return expected
 
 
@@ -118,6 +131,37 @@ def test_replayed_inserts_updates_and_deletes_match_dbt(stack):
         done = source.replay(conn, CONFIG, changes=300, rate=60)
     assert {"insert_bureau", "debt", "overdue", "delete_credit", "status"} <= set(done), done
     assert_parity(stack)
+
+
+def test_an_inserted_application_reaches_the_online_store(stack):
+    applicant = sql("SELECT max(sk_id_curr) + 1 FROM record.application")[0][0]
+    # A seeded application under a new id, with the source's "not applicable" codes.
+    changed = {"sk_id_curr": applicant, "days_employed": 365243, "code_gender": "XNA",
+               "amt_income_total": 90000.0, "amt_credit": 270000.0}  # fmt: skip
+    sql("INSERT INTO record.application SELECT r.* FROM record.application a, "
+        "jsonb_populate_record(a, %s::jsonb) r ORDER BY a.sk_id_curr LIMIT 1",
+        json.dumps(changed))  # fmt: skip
+
+    def online() -> dict | None:
+        return stack.online("applicant_application_push").get(applicant)
+
+    wait(online, "the application online")
+    row = online()
+    assert set(row) == {"sk_id_curr", "event_timestamp", *APPLICATION_FEATURES}
+    assert (row["amt_credit"], row["credit_income_ratio"]) == (270000.0, 3.0)
+    assert row["employed_years"] is None and row["code_gender"] is None
+    assert_parity(stack)
+
+    sql("UPDATE record.application SET amt_credit = 450000 WHERE sk_id_curr = %s", applicant)
+    wait(lambda: online()["credit_income_ratio"] == 5.0, "the update online")
+
+    # A push cannot delete: the last row stays.
+    before = online()
+    sql("DELETE FROM record.application WHERE sk_id_curr = %s", applicant)
+    settle(stack)
+    assert online() == before and applicant in stream_applications()
+    assert [r["amt_credit"] for r in stack.consume(APPLICATION_FEATURES_TOPIC)
+            if r["sk_id_curr"] == applicant] == [270000.0, 450000.0]  # fmt: skip
 
 
 def applicant_with_credits(minimum: int = 2) -> tuple[int, list[int]]:
@@ -151,16 +195,21 @@ def test_an_update_and_deletes_change_the_features(stack):
 
 def test_duplicates_and_out_of_order_events_change_nothing(stack):
     settle(stack)
-    old = {t: stack.consume(t, raw=True) for t in SOURCE_TOPICS.values() if "application" not in t}
-    counts = len(stack.consume(FEATURES_TOPIC)), len(alerts(stack))
-    features = stream_features()
+    old = {t: stack.consume(t, raw=True) for t in SOURCE_TOPICS.values()}
+
+    def counts() -> tuple[int, ...]:
+        topics = (APPLICATION_FEATURES_TOPIC, FEATURES_TOPIC, ALERTS_TOPIC)
+        return tuple(len(stack.consume(topic)) for topic in topics)
+
+    published = counts()
+    applications, features = stream_applications(), stream_features()
     for topic, records in old.items():
         assert len(records) > 100
         # Every change again, newest first: duplicates, and older versions after newer ones.
         stack.produce(topic, records[::-1])
     settle(stack)
-    assert (len(stack.consume(FEATURES_TOPIC)), len(alerts(stack))) == counts
-    assert stream_features() == features
+    assert counts() == published
+    assert (stream_applications(), stream_features()) == (applications, features)
     assert stack.job_running()
 
 
@@ -172,6 +221,7 @@ def test_malformed_records_go_to_the_dead_letter_topic(stack):
          "event_timestamp": 0},
     )  # fmt: skip
     stack.produce(topic, [(b"bad-1", b"this is not avro"), (b"bad-2", wrong_shape)])
+    stack.produce(SOURCE_TOPICS["application"], [(b"bad-3", b"nor is this")])
     settle(stack)
     letters = {key: stack.registry.decode(value) for key, value in
                stack.consume(DLQ_TOPIC, raw=True)}  # fmt: skip
@@ -179,6 +229,7 @@ def test_malformed_records_go_to_the_dead_letter_topic(stack):
     assert "unsupported operation" in letters[b"bad-2"]["reason"]
     assert letters[b"bad-1"]["payload"] == b"this is not avro"
     assert letters[b"bad-1"]["source_topic"] == topic
+    assert letters[b"bad-3"]["source_topic"] == SOURCE_TOPICS["application"]
     assert stack.job_running() and schema_text("dead_letter")
     applicant, credits = applicant_with_credits(1)
     sql("UPDATE record.bureau SET amt_credit_sum = 123456.5 WHERE sk_id_bureau = %s", credits[0])
@@ -245,11 +296,12 @@ def test_newest_value_wins_within_one_second_and_across_a_writer_restart(stack):
 
 def committed_versions_rise(stack: Stack) -> None:
     """Exactly once: no result of a rolled-back attempt is visible to a committed reader."""
-    last: dict[int, int] = {}
-    for record in stack.consume(FEATURES_TOPIC):
-        applicant, version = record["sk_id_curr"], record["source_lsn"]
-        assert version > last.get(applicant, -1), (applicant, version, last[applicant])
-        last[applicant] = version
+    for topic in (APPLICATION_FEATURES_TOPIC, FEATURES_TOPIC):
+        last: dict[int, int] = {}
+        for record in stack.consume(topic):
+            applicant, version = record["sk_id_curr"], record["source_lsn"]
+            assert version > last.get(applicant, -1), (topic, applicant, version, last[applicant])
+            last[applicant] = version
 
 
 def replay_in_background(seed_changes: int) -> threading.Thread:

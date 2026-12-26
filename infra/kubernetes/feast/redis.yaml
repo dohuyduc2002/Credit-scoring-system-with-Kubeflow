@@ -1,6 +1,7 @@
-# Feast online store. Persistence: append-only file, fsynced every second, on a disk. The batch
-# view can be rebuilt with materialize, but pushed stream values cannot once Kafka offsets are
-# committed. One replica: a restart makes by-id predictions answer 503 until it is back.
+# Feast online store. Persistence: append-only file, fsynced every second, on a disk. A lost disk:
+# materialize rebuilds the history view; the pushed views come back by resetting the feature
+# writer's consumer group to the start of its compacted topics. One replica: predictions fail
+# while it restarts.
 apiVersion: v1
 kind: Service
 metadata:

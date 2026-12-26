@@ -1,4 +1,7 @@
-"""credit.bureau-features -> ClickHouse stream.bureau_features and the Feast push source.
+"""The two feature topics -> ClickHouse database stream and Feast's push sources.
+
+    credit.application-features -> stream.application_features, applicant_application_push
+    credit.bureau-features      -> stream.bureau_features,      applicant_bureau_push
 
     python -m data_platform.streaming.writer
 
@@ -19,6 +22,7 @@ import os
 import signal
 import time
 import urllib.request
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Protocol
@@ -28,46 +32,64 @@ from confluent_kafka import Consumer, Producer
 
 from data_platform.db import clickhouse
 from data_platform.streaming.codec import DecodeError, Registry
-from data_platform.streaming.topics import DLQ_TOPIC
-from data_platform.streaming.topics import FEATURES_TOPIC as TOPIC
+from data_platform.streaming.core import APPLICATION_FEATURES, BUREAU_FEATURES
+from data_platform.streaming.topics import APPLICATION_FEATURES_TOPIC, DLQ_TOPIC, FEATURES_TOPIC
 
 GROUP = "feature-writer"
-PUSH_SOURCE = "applicant_bureau_push"
 BATCH = 500
 HEARTBEAT = Path(os.environ.get("HEARTBEAT_FILE", "/tmp/feature-writer.alive"))
-FEATURES = (
-    "bureau_loan_count",
-    "bureau_active_count",
-    "bureau_credit_sum",
-    "bureau_debt_sum",
-    "bureau_overdue_sum",
-    "bureau_days_credit_max",
-)
-COLUMNS = ("sk_id_curr", "event_timestamp", "source_lsn", *FEATURES, "pushed_timestamp")
 DDL = Path(__file__).parent / "sql" / "stream.sql"
 log = logging.getLogger("feature-writer")
 
 
+@dataclass(frozen=True)
+class Feed:
+    """One feature topic and where its records go."""
+
+    topic: str
+    push_source: str
+    table: str
+    features: tuple[str, ...]
+
+    @property
+    def columns(self) -> tuple[str, ...]:
+        return ("sk_id_curr", "event_timestamp", "source_lsn", *self.features, "pushed_timestamp")
+
+
+APPLICATION = Feed(
+    APPLICATION_FEATURES_TOPIC,
+    "applicant_application_push",
+    "stream.application_features",
+    APPLICATION_FEATURES,
+)
+BUREAU = Feed(FEATURES_TOPIC, "applicant_bureau_push", "stream.bureau_features", BUREAU_FEATURES)
+FEEDS = (APPLICATION, BUREAU)
+
+
 class FeatureStore(Protocol):
-    def push(self, rows: list[dict]) -> None:
-        """Make the rows (sk_id_curr, event_timestamp, six features) readable online."""
+    def push(self, feed: Feed, rows: list[dict]) -> None:
+        """Make the rows (sk_id_curr, event_timestamp, the feed's features) readable online."""
 
 
 class FeastPush:
-    """The Feast feature server's /push endpoint; needs no Feast or Redis credentials here."""
+    """The Feast feature server's /push endpoint; needs no Feast or Redis credentials here.
+
+    Feast answers 200 but stores nothing when no row of a push has any value. Bureau counts are
+    never null, so only an application that states nothing at all can be lost this way.
+    """
 
     def __init__(self, url: str) -> None:
         self.url = url.rstrip("/") + "/push"
 
-    def push(self, rows: list[dict]) -> None:
+    def push(self, feed: Feed, rows: list[dict]) -> None:
         columns = {
             name: [row[name] for row in rows]
-            for name in ("sk_id_curr", "event_timestamp", *FEATURES)
+            for name in ("sk_id_curr", "event_timestamp", *feed.features)
         }
         columns["event_timestamp"] = [
             t.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ") for t in columns["event_timestamp"]
         ]
-        body = {"push_source_name": PUSH_SOURCE, "to": "online", "df": columns}
+        body = {"push_source_name": feed.push_source, "to": "online", "df": columns}
         request = urllib.request.Request(
             self.url, json.dumps(body).encode(), {"Content-Type": "application/json"}
         )
@@ -86,17 +108,17 @@ class Writer:
     def __init__(self, client: Client, store: FeatureStore) -> None:
         self.client, self.store = client, store
 
-    def _stored(self, applicants: list[int]) -> dict[int, tuple[int, datetime]]:
+    def _stored(self, feed: Feed, applicants: list[int]) -> dict[int, tuple[int, datetime]]:
         result = self.client.query(
             "SELECT sk_id_curr, source_lsn, toUnixTimestamp64Micro(pushed_timestamp) "
-            "FROM stream.bureau_features FINAL WHERE sk_id_curr IN {ids:Array(Int64)}",
+            f"FROM {feed.table} FINAL WHERE sk_id_curr IN {{ids:Array(Int64)}}",
             parameters={"ids": applicants},
         )
         epoch = datetime(1970, 1, 1, tzinfo=UTC)
         return {k: (lsn, epoch + timedelta(microseconds=us)) for k, lsn, us in result.result_rows}
 
-    def write(self, records: list[dict]) -> int:
-        """Store a batch of feature records; returns the number of applicants written."""
+    def write(self, feed: Feed, records: list[dict]) -> int:
+        """Store a batch of one feed's records; returns the number of applicants written."""
         latest: dict[int, dict] = {}
         for record in records:
             seen = latest.get(record["sk_id_curr"])
@@ -104,7 +126,7 @@ class Writer:
                 latest[record["sk_id_curr"]] = record
         if not latest:
             return 0
-        stored = self._stored(list(latest))
+        stored = self._stored(feed, list(latest))
         rows = []
         for applicant, record in latest.items():
             pushed = record["event_timestamp"]
@@ -119,28 +141,29 @@ class Writer:
             rows.append(record | {"pushed_timestamp": pushed})
         if rows:
             self.client.insert(
-                "stream.bureau_features",
-                [[row[column] for column in COLUMNS] for row in rows],
-                column_names=COLUMNS,
+                feed.table,
+                [[row[column] for column in feed.columns] for row in rows],
+                column_names=feed.columns,
             )
-            self.store.push([row | {"event_timestamp": row["pushed_timestamp"]} for row in rows])
+            pushed_rows = [row | {"event_timestamp": row["pushed_timestamp"]} for row in rows]
+            self.store.push(feed, pushed_rows)
         return len(rows)
 
 
 def run(writer: Writer, consumer: Consumer, registry: Registry, bootstrap: str,
         stop: list[bool]) -> None:  # fmt: skip
     dead_letters = Producer({"bootstrap.servers": bootstrap})
-    consumer.subscribe([TOPIC])
+    consumer.subscribe([feed.topic for feed in FEEDS])
     while not stop:
         HEARTBEAT.touch()
-        records = []
+        records: dict[str, list[dict]] = {feed.topic: [] for feed in FEEDS}
         messages = consumer.consume(BATCH, timeout=1.0)
         for message in messages:
             if message.error():
                 log.warning("consume: %s", message.error())
                 continue
             try:
-                records.append(registry.decode(message.value()))
+                records[message.topic()].append(registry.decode(message.value()))
             except DecodeError as error:
                 letter = {
                     "source_topic": message.topic(),
@@ -156,7 +179,8 @@ def run(writer: Writer, consumer: Consumer, registry: Registry, bootstrap: str,
         delay = 1.0
         while True:
             try:
-                writer.write(records)
+                for feed in FEEDS:  # repeating a feed that had succeeded changes nothing
+                    writer.write(feed, records[feed.topic])
                 break
             except Exception:  # either store may be down; nothing is committed until both work
                 if stop:

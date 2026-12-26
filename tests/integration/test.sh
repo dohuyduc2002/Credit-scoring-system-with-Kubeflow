@@ -17,7 +17,6 @@ sync() { # <variable> <name> <project directory>
 sync DATA_PYTHON data data_platform
 sync ML_PYTHON ml ai_platform/ml
 sync SERVING_PYTHON serving ai_platform/serving
-sync API_PYTHON inference ai_platform/inference
 sync FEATURES_PYTHON features ai_platform/features
 sync STREAMING_PYTHON streaming data_platform/streaming
 sync AGENTS_PYTHON agents ai_platform/agents

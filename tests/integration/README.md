@@ -6,8 +6,9 @@ agentgateway.
 
 1. generation, load, dbt build, publish-metrics, publish-serving, export-snapshot.
 2. Training on that snapshot (one Optuna trial per candidate) and promotion in a local MLflow.
-3. Feast apply and materialize, both Feast servers, the scorer and the Credit API.
-4. The feature writer consumes a newer and then an older bureau record from Kafka.
+3. Feast apply and materialize (the loan history), both Feast servers, the KServe predictor and transformer.
+4. The feature writer consumes application and bureau features from Kafka, as the Flink job would publish them;
+   an applicant is unknown until then. Then a newer and an older bureau record.
 5. RAG ingest, both MCP servers, agentgateway with the deployed configuration, the review API and worker
    (a risk alert through Kafka), the drift job and the monitoring tools.
 
@@ -25,8 +26,8 @@ in pytest's temporary directory.
 
 ## Not covered
 
-- Debezium and the Flink job (`tests/streaming/e2e`): the bureau records and the alert are produced by the
-  test.
+- Debezium and the Flink job (`tests/streaming/e2e`): the feature records, with gold's values, and the alert
+  are produced by the test.
 - A language model and kagent: the scripted model and the stand-in agent of `tests/agents` are used, and
   embeddings are the hashing ones.
 - The schema registry is the stand-in of `tests/streaming`.

@@ -10,6 +10,10 @@ ENV PATH=/opt/venv/bin:$PATH PYTHONPATH=/app PYTHONUNBUFFERED=1 PYTHONDONTWRITEB
 RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin app
 COPY --from=build /opt/venv /opt/venv
 COPY ai_platform/agents /app/ai_platform/agents
+# The online store's names and row assembly, and the feature contract they are read with.
+COPY ai_platform/features/__init__.py ai_platform/features/names.py ai_platform/features/online.py /app/ai_platform/features/
+COPY ai_platform/ml/__init__.py ai_platform/ml/contract.py /app/ai_platform/ml/
+COPY data_platform/contracts/gold_feat_applicant_credit.yml /app/data_platform/contracts/
 # The Kafka wire format and schemas have one definition, owned by the streaming jobs.
 COPY data_platform/__init__.py /app/data_platform/
 COPY data_platform/streaming/__init__.py data_platform/streaming/codec.py /app/data_platform/streaming/

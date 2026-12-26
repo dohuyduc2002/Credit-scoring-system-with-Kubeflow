@@ -1,4 +1,4 @@
-"""This test environment must be the software the three images ship."""
+"""This test environment must be the software the two images ship."""
 
 import tomllib
 from pathlib import Path
@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-COMPONENTS = ("ml", "serving", "inference")
+COMPONENTS = ("ml", "serving")
 
 
 def read(path: str) -> dict:

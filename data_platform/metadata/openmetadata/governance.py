@@ -35,9 +35,15 @@ APP_SERVICE = "credit_app_db"
 SERVED = ("gold.metric_daily",)
 KAFKA_SERVICE = "credit_kafka"
 # Written by the Flink job (topic to topic), then by the sink connector and the feature writer.
-BUREAU_TOPICS = ("homecredit.record.bureau", "homecredit.record.bureau_balance")
-JOB_OUTPUTS = ("credit.bureau-merged", "credit.bureau-features")
+JOB_EDGES = {
+    ("homecredit.record.bureau", "homecredit.record.bureau_balance"): (
+        "credit.bureau-merged",
+        "credit.bureau-features",
+    ),
+    ("homecredit.record.application",): ("credit.application-features",),
+}
 SINKS = {
+    "credit.application-features": "stream.application_features",
     "credit.bureau-merged": "stream.bureau_merged",
     "credit.bureau-features": "stream.bureau_features",
 }
@@ -136,7 +142,12 @@ def apply_stream_lineage(client: OpenMetadata) -> None:
     def topic(name: str) -> EntityReference:
         return _reference(client, Topic, f"{KAFKA_SERVICE}.{quote_name(name)}")
 
-    edges = [(topic(source), topic(target)) for source in BUREAU_TOPICS for target in JOB_OUTPUTS]
+    edges = [
+        (topic(source), topic(target))
+        for sources, targets in JOB_EDGES.items()
+        for source in sources
+        for target in targets
+    ]
     edges += [
         (topic(name), _reference(client, Table, f"{SERVICE}.default.{table}"))
         for name, table in SINKS.items()

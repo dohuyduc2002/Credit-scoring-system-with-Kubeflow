@@ -11,6 +11,12 @@ QUERIES = {
     "severe_delinquency": "severe delinquency and days past due",
     None: "affordability, bureau history and manual review",
 }
+# What the online store shows once the stream has delivered the change behind a risk alert. A
+# delinquency status is no model feature, so there only the credit it belongs to must be visible.
+SHOWS_ALERT = {
+    "new_overdue": lambda features: features["bureau_overdue_sum"] > 0,
+    "severe_delinquency": lambda features: features["bureau_loan_count"] > 0,
+}
 
 
 class ApplicantNotFound(Exception):
@@ -38,14 +44,14 @@ class EvidenceSource:
             raise ToolsUnavailable("the tool gateway did not answer") from error
 
     def collect(self, sk_id_curr: int, rule: str | None) -> dict:
-        """A rule means a stream alert started the review, so the features must be the stream's values.
+        """A rule means a stream alert started the review: the features must already show what it reported.
 
-        If the online store still serves the batch row after a few tries, the evidence is marked stale.
+        If the online store still does not after a few tries, the evidence is marked stale.
         """
         arguments = {"sk_id_curr": sk_id_curr}
         for attempt in range(1, self.fresh_attempts + 1):
             features = self._checked(("feature_lookup", arguments))[0]
-            stale = rule is not None and features["bureau_source"] != "stream"
+            stale = rule is not None and not SHOWS_ALERT[rule](features["features"])
             if not stale or attempt == self.fresh_attempts:
                 break
             time.sleep(self.fresh_delay)

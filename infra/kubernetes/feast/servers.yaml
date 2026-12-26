@@ -1,5 +1,6 @@
-# feast-server answers the Credit API's online reads; feast-push accepts the feature writer's
-# pushes. Neither exposes the other's routes. One push replica keeps writes per key in order.
+# feast-server answers the online reads of the KServe transformer and the agents; feast-push
+# accepts the feature writer's pushes. Neither exposes the other's routes. One push replica keeps
+# writes per key in order.
 apiVersion: v1
 kind: Service
 metadata:

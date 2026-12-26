@@ -1,4 +1,4 @@
-"""The merge and feature logic, without Flink."""
+"""The application features, merge and bureau feature logic, without Flink."""
 
 from __future__ import annotations
 
@@ -192,6 +192,102 @@ def test_loading_history_raises_no_alert_but_counts():
     assert job.alerts == [] and six(job)[4] == 10.0
     job.feed(credit(1, op="u", amt_credit_sum_overdue=20.0))
     assert job.alerts == []  # it was already overdue
+
+
+# A row of record.application as Debezium delivers it (only the columns the features use).
+APPLICATION = {
+    "sk_id_curr": 7, "amt_income_total": 100000.0, "amt_credit": 300000.0, "amt_annuity": 15000.0,
+    "amt_goods_price": 250000.0, "cnt_children": 1, "cnt_fam_members": 3.0,
+    "region_population_relative": 0.02, "region_rating_client": 2, "days_birth": -12000,
+    "days_employed": -900, "days_registration": -3000.0, "days_id_publish": -1500,
+    "own_car_age": None, "ext_source_1": 0.1, "ext_source_2": 0.2, "ext_source_3": 0.3,
+    "name_contract_type": "Cash loans", "code_gender": "F", "flag_own_car": "N",
+    "flag_own_realty": "Y", "name_income_type": "Working", "name_education_type": "Higher education",
+    "name_family_status": "Married", "name_housing_type": "House / apartment",
+    "occupation_type": None, "organization_type": "School",
+}  # fmt: skip
+
+
+def applied(op: str = "c", lsn: int = 100, **values) -> Change:
+    return Change("application", op, lsn, lsn * 10, APPLICATION | values)
+
+
+def test_application_features_copy_the_row_and_derive_the_rest():
+    features = core.application_features(APPLICATION)
+    assert tuple(sorted(features)) == tuple(sorted(core.APPLICATION_FEATURES))
+    assert features["cnt_children"] == 1.0 and isinstance(features["cnt_children"], float)
+    assert features["age_years"] == 12000 / 365.25
+    assert features["employed_years"] == 900 / 365.25
+    assert features["registration_years"] == 3000 / 365.25
+    assert features["id_publish_years"] == 1500 / 365.25
+    assert features["own_car_age"] is None and features["occupation_type"] is None
+    # Added left to right like the SQL; sum() would give 0.19999999999999998.
+    assert features["ext_source_mean"] == (0.1 + 0.2 + 0.3) / 3 != sum([0.1, 0.2, 0.3]) / 3
+    assert features["credit_income_ratio"] == 3.0
+    assert features["annuity_income_ratio"] == 0.15
+    assert features["credit_goods_ratio"] == 1.2
+    assert features["code_gender"] == "F" and features["organization_type"] == "School"
+
+
+def test_the_sources_not_applicable_codes_are_null():
+    features = core.application_features(
+        APPLICATION | {"days_employed": 365243, "code_gender": "XNA", "organization_type": "XNA",
+                       "flag_own_car": "XNA"}  # fmt: skip
+    )
+    assert features["employed_years"] is None
+    assert features["code_gender"] is None and features["organization_type"] is None
+    assert features["flag_own_car"] == "XNA"  # only the two columns silver cleans
+
+
+def test_ratios_and_means_with_missing_or_zero_inputs_are_null():
+    features = core.application_features(
+        APPLICATION | {"amt_income_total": 0.0, "amt_goods_price": None, "ext_source_1": None,
+                       "ext_source_3": None, "days_employed": 0}  # fmt: skip
+    )
+    assert features["credit_income_ratio"] is features["annuity_income_ratio"] is None
+    assert features["credit_goods_ratio"] is None
+    assert features["ext_source_mean"] == 0.2
+    assert features["employed_years"] == 0.0
+    nothing = core.application_features({"sk_id_curr": 7})
+    assert nothing == dict.fromkeys(core.APPLICATION_FEATURES)
+
+
+def test_application_changes_are_published_once_each_and_deletes_keep_the_last_row():
+    version, out = MapDict(), []
+    for change in (applied(lsn=10), applied(lsn=10), applied(op="u", lsn=30, amt_credit=1.0),
+                   applied(op="u", lsn=20, amt_credit=2.0), applied(op="d", lsn=40),
+                   applied(op="u", lsn=35, amt_credit=3.0), applied(lsn=50, amt_credit=4.0)):
+        out += list(core.apply_application(version, change))  # fmt: skip
+    records = [record for kind, record in out if kind == "features"]
+    assert [kind for kind, _ in out].count("duplicate") == 3
+    assert [(r["source_lsn"], r["amt_credit"]) for r in records] == [
+        (10, 300000.0),
+        (30, 1.0),
+        (50, 4.0),
+    ]
+    assert records[0]["sk_id_curr"] == 7 and records[0]["event_timestamp"] == 100
+
+
+def test_an_application_delete_needs_only_the_key():
+    change = core.parse_change("application", {
+        "op": "d", "before": {"sk_id_curr": 7}, "after": None, "source": {"lsn": 9, "ts_ms": 5},
+    })  # fmt: skip
+    assert list(core.apply_application(MapDict(), change)) == []
+
+
+@pytest.mark.parametrize(
+    ("column", "value", "reason"),
+    [
+        ("sk_id_curr", None, "sk_id_curr"),
+        ("amt_credit", "12", "amt_credit is not a number"),
+        ("days_birth", "1980-01-01", "days_birth is not a number"),
+        ("code_gender", 1, "code_gender is not a string"),
+    ],
+)
+def test_an_application_that_cannot_be_encoded_says_why(column, value, reason):
+    envelope = {"op": "c", "after": APPLICATION | {column: value}, "source": {"lsn": 1}}
+    with pytest.raises(ValueError, match=reason):
+        core.parse_change("application", envelope)
 
 
 @pytest.mark.parametrize(

@@ -2,18 +2,26 @@
 
 import ast
 import json
+import os
+import re
+import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import httpx
 import pytest
 
-from ai_platform.agents.credit_mcp import FeatureLookupResult, ScoreResult
+from ai_platform.agents.credit_mcp import ScoreResult
 from ai_platform.agents.db import Database
 from ai_platform.agents.insights_mcp import build_server
 from ai_platform.agents.server import build_app
 from ai_platform.agents.settings import ConfigError, app_db_conninfo
+from ai_platform.ml.contract import load_contract
 from conftest import SPANS, TOKEN
 from mcp_client import call, error_of, session, tool_names
+
+ROOT = Path(__file__).resolve().parents[2]
 
 LIST_REQUEST = {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}
 HEADERS = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
@@ -48,7 +56,7 @@ def test_plain_json_rpc_is_stateless(servers):
 
 
 @pytest.mark.parametrize("authorization", [None, "Bearer wrong-token-0123456789", TOKEN, "Basic abc"])
-def test_requests_without_the_token_are_rejected(servers, credit_api, authorization):
+def test_requests_without_the_token_are_rejected(servers, serving, authorization):
     headers = HEADERS | ({"Authorization": authorization} if authorization else {})
     body = {
         "jsonrpc": "2.0",
@@ -59,7 +67,7 @@ def test_requests_without_the_token_are_rejected(servers, credit_api, authorizat
     response = httpx.post(f"{servers['credit-mcp']}/mcp", json=body, headers=headers)
     assert response.status_code == 401
     assert response.json()["error"]["code"] == "unauthorized"
-    assert credit_api.requests == []
+    assert serving.requests == []
 
 
 def test_sdk_client_with_a_wrong_token_cannot_connect(servers):
@@ -102,8 +110,8 @@ def test_readiness_fails_without_the_database(run_server):
 
 
 @pytest.mark.parametrize("probability", ["0.1234567890123456789", "1e-17", "0.9999999999999999", "0", "1"])
-def test_score_is_passed_through_exactly(servers, credit_api, probability):
-    credit_api.probability = probability
+def test_score_is_passed_through_exactly(servers, serving, probability):
+    serving.probability = probability
     result = call(servers["credit-mcp"], "credit_scoring", {"sk_id_curr": 100002})
     expected = float(probability)
     assert result.structured_content["probability_default"] == expected
@@ -116,23 +124,23 @@ def test_score_is_passed_through_exactly(servers, credit_api, probability):
         "model_name": "credit-underwriting",
         "model_version": "3",
     }
-    method, path, headers = credit_api.requests[-1]
-    assert (method, path) == ("POST", "/v1/predictions/by-id")
+    method, path, headers = serving.requests[-1]
+    assert (method, path) == ("POST", "/v1/models/credit-scorer:predict")
     assert "traceparent" in {name.lower() for name in headers}
 
 
 @pytest.mark.parametrize("probability", ["1.5", "NaN", '"high"', "null"])
-def test_implausible_score_is_refused_not_repaired(servers, credit_api, probability):
-    credit_api.probability = probability
+def test_implausible_score_is_refused_not_repaired(servers, serving, probability):
+    serving.probability = probability
     result = call(servers["credit-mcp"], "credit_scoring", {"sk_id_curr": 1})
     assert error_of(result)["code"] == "upstream_error"
 
 
-def test_upstream_failures_are_structured_and_leak_nothing(servers, credit_api):
-    assert error_of(call(servers["credit-mcp"], "credit_scoring", {"sk_id_curr": 404404}))["code"] == (
-        "not_found"
-    )
-    credit_api.status = 500
+def test_upstream_failures_are_structured_and_leak_nothing(servers, serving):
+    for tool in ("credit_scoring", "feature_lookup"):
+        unknown = call(servers["credit-mcp"], tool, {"sk_id_curr": 404404})
+        assert error_of(unknown)["code"] == "not_found"
+    serving.status = 500
     for tool in ("credit_scoring", "feature_lookup"):
         result = call(servers["credit-mcp"], tool, {"sk_id_curr": 1})
         assert error_of(result)["code"] == "upstream_error"
@@ -141,11 +149,13 @@ def test_upstream_failures_are_structured_and_leak_nothing(servers, credit_api):
 
 def test_feature_lookup_withholds_protected_attributes(servers):
     result = call(servers["credit-mcp"], "feature_lookup", {"sk_id_curr": 100002}).structured_content
-    assert result["features"] == {
-        "amt_credit": 450000.0,
-        "own_car_age": None,
-        "name_contract_type": "Cash loans",
-    }
+    features = result["features"]
+    contract = load_contract()
+    assert set(features) == set(contract.features) - {"code_gender", "name_family_status"}
+    assert (features["amt_credit"], features["own_car_age"]) == (450000.0, None)
+    assert features["name_contract_type"] == "Cash loans"
+    # No earlier loans are online: counts are zero and ratios unknown, as in the gold table.
+    assert (features["prev_application_count"], features["prev_approved_rate"]) == (0.0, None)
     assert result["event_timestamp"] == "2025-01-05T00:00:00+00:00"
     assert result["withheld_features"] == ["code_gender", "name_family_status"]
 
@@ -161,9 +171,9 @@ def test_feature_lookup_withholds_protected_attributes(servers):
         ("chunk_lookup", {"chunk_id": "x'; drop table rag.document_chunks; --"}),
     ],
 )
-def test_invalid_arguments_never_reach_a_backend(servers, credit_api, tool, arguments):
+def test_invalid_arguments_never_reach_a_backend(servers, serving, tool, arguments):
     assert call(servers["credit-mcp"], tool, arguments).is_error
-    assert credit_api.requests == []
+    assert serving.requests == []
 
 
 def test_drift_returns_the_latest_window(servers):
@@ -195,7 +205,7 @@ def test_tool_calls_are_traced(servers):
     SPANS.clear()
     call(servers["credit-mcp"], "credit_scoring", {"sk_id_curr": 5})
     spans = {span.name: span for span in SPANS.get_finished_spans()}
-    tool, upstream = spans["tools/call credit_scoring"], spans["credit_api.request"]
+    tool, upstream = spans["tools/call credit_scoring"], spans["scorer.request"]
     assert upstream.context.trace_id == tool.context.trace_id
 
 
@@ -207,14 +217,28 @@ def test_app_db_conninfo_is_read_only_with_a_timeout(monkeypatch):
     assert "read_only" not in app_db_conninfo(read_only=False)
 
 
-def test_result_models_match_the_credit_api_schemas():
-    """The fake above is only as good as its shape, so compare field names with the API's own models."""
-    path = Path(__file__).resolve().parents[2] / "ai_platform/inference/schemas.py"
-    fields = {
-        node.name: {item.target.id for item in node.body if isinstance(item, ast.AnnAssign)}
-        for node in ast.parse(path.read_text()).body
-        if isinstance(node, ast.ClassDef)
-    }
-    assert set(ScoreResult.model_fields) == fields["Prediction"]
-    assert set(FeatureLookupResult.model_fields) == fields["FeatureResponse"] | {"withheld_features"}
-    assert fields["PredictionResponse"] == {"predictions"}
+def test_the_score_model_matches_what_the_transformer_answers():
+    """The fake above is only as good as its shape, so compare with the transformer's own item type."""
+    tree = ast.parse((ROOT / "ai_platform/serving/transformer.py").read_text())
+    [prediction] = [n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Prediction"]
+    fields = {item.target.id for item in prediction.body if isinstance(item, ast.AnnAssign)}
+    assert set(ScoreResult.model_fields) == fields
+
+
+def test_the_image_holds_what_its_processes_import(tmp_path):
+    text = (ROOT / "ai_platform/agents/Dockerfile").read_text()
+    for sources, target in re.findall(r"^COPY (?!--from)(\S.*) /app/(\S+)$", text, re.MULTILINE):
+        for source in sources.split():
+            if (ROOT / source).is_dir():
+                ignore = shutil.ignore_patterns("__pycache__", ".*")
+                shutil.copytree(ROOT / source, tmp_path / target, ignore=ignore, dirs_exist_ok=True)
+            else:
+                (tmp_path / target).mkdir(parents=True, exist_ok=True)
+                shutil.copy(ROOT / source, tmp_path / target)
+    modules = "credit_mcp, insights_mcp, review.api, review.worker"
+    subprocess.run(
+        [sys.executable, "-c", "; ".join(f"import ai_platform.agents.{m}" for m in modules.split(", "))],
+        cwd=tmp_path,
+        env={**os.environ, "PYTHONPATH": str(tmp_path)},
+        check=True,
+    )

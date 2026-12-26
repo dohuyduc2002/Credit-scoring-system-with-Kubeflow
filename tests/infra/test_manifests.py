@@ -98,9 +98,23 @@ def pod_problems(workload: dict) -> list[str]:
 def test_every_workload_has_probes_resources_and_runs_as_non_root():
     workloads = [o for o in platform_objects() if o["kind"] in WORKLOADS]
     names = {w["metadata"]["name"] for w in workloads}
-    assert {"app-postgres", "clickhouse", "metabase", "credit-api", "credit-mcp"} <= names
+    assert {"app-postgres", "clickhouse", "metabase", "credit-mcp"} <= names
     problems = {w["metadata"]["name"]: pod_problems(w) for w in workloads}
     assert {name: found for name, found in problems.items() if found} == {}
+
+
+def scorer() -> dict:
+    [found] = [
+        o["spec"]
+        for o in objects(INFRA / "kubernetes/ml-serving")
+        if o["kind"] == "InferenceService" and o["metadata"]["name"] == "credit-scorer"
+    ]
+    return found
+
+
+@pytest.mark.parametrize("component", ["transformer", "predictor"])
+def test_the_scorer_is_hardened_like_any_workload(component):
+    assert pod_problems({"spec": {"template": {"spec": scorer()[component]}}}) == []
 
 
 def test_the_only_root_daemonset_drops_everything_but_file_access():
@@ -152,8 +166,9 @@ def test_every_route_backend_exists_and_hosts_are_unique():
                 exposed.add(backend["name"])
                 hosts.extend(route["spec"]["hostnames"])
     assert len(hosts) == len(set(hosts))
-    assert {"mlflow", "metabase", "airflow-api-server", "openmetadata", "credit-api", "grafana",
-            "jaeger", "seaweedfs-all-in-one", "istio-ingressgateway", "credit-review-api"} <= exposed  # fmt: skip
+    assert {"mlflow", "metabase", "airflow-api-server", "openmetadata", "knative-local-gateway",
+            "grafana", "jaeger", "seaweedfs-all-in-one", "istio-ingressgateway",
+            "credit-review-api"} <= exposed  # fmt: skip
 
 
 def secret_references(node: object):
@@ -273,14 +288,19 @@ def test_the_semantic_layer_and_the_analytics_agent_have_one_way_in():
         "kube-system",
         "data-platform",
         "agent-gateway",
+        "mlflow",
     }
-    ports = {
-        p["port"]
-        for rule in analytics["egress"]
-        if any(namespace == "data-platform" for namespace, _ in peers([rule], "to"))
-        for p in rule["ports"]
-    }
-    assert ports == {3000, 5432}
+
+    def ports(target: str) -> set[int]:
+        return {
+            p["port"]
+            for rule in analytics["egress"]
+            if any(namespace == target for namespace, _ in peers([rule], "to"))
+            for p in rule["ports"]
+        }
+
+    assert ports("data-platform") == {3000, 5432}
+    assert ports("mlflow") == {5000}  # its traces
 
 
 def test_semantic_mcp_and_metabase_never_sign_in_as_the_warehouse_owner():
@@ -354,3 +374,81 @@ def test_mlflow_can_write_its_metrics_and_runs_no_job_workers():
     values = yaml.safe_load((INFRA / "helm/mlflow/values.yaml").read_text())
     assert [mount["mountPath"] for mount in values["extraVolumeMounts"]] == ["/mlflow"]
     assert values["extraEnvVars"]["MLFLOW_SERVER_ENABLE_JOB_EXECUTION"] == "false"
+
+
+def reaches(rules: list[dict], side: str) -> set[tuple[str, str | None, int]]:
+    """(namespace, app label, port) of every rule that names its peers and ports."""
+    found = set()
+    for rule in rules:
+        for peer in rule.get(side, []):
+            namespace = peer["namespaceSelector"]["matchLabels"]["kubernetes.io/metadata.name"]
+            labels = peer.get("podSelector", {}).get("matchLabels", {})
+            app = labels.get("app.kubernetes.io/name") or labels.get("app")
+            found |= {(namespace, app, port["port"]) for port in rule.get("ports", [])}
+    return found
+
+
+def admits(policy: dict, namespace: str, labels: dict[str, str]) -> bool:
+    for rule in policy["ingress"]:
+        for peer in rule["from"]:
+            selected = peer.get("namespaceSelector", {}).get("matchLabels", {})
+            wanted = peer.get("podSelector", {}).get("matchLabels", {})
+            if selected.get("kubernetes.io/metadata.name") == namespace and wanted.items() <= labels.items():
+                return True
+    return False
+
+
+# The labels KServe gives the transformer's pods.
+TRANSFORMER = {"serving.kserve.io/inferenceservice": "credit-scorer", "component": "transformer"}
+MCP = {"app.kubernetes.io/name": "credit-mcp"}
+
+
+def test_the_transformer_reaches_the_feature_store_its_log_and_the_model_only():
+    policy = network_policy("ml-serving/base", "credit-scorer-transformer")
+    assert policy["podSelector"]["matchLabels"] == TRANSFORMER
+    assert reaches(policy["egress"], "to") == {
+        ("kube-system", None, 53),
+        ("data-platform", "feast-server", 6566),
+        ("data-platform", "app-postgres", 5432),
+        ("istio-system", "cluster-local-gateway", 8081),
+        ("monitoring", None, 4317),
+    }
+    predictor = network_policy("ml-serving/base", "credit-scorer")
+    assert predictor["podSelector"]["matchLabels"]["component"] == "predictor"
+    assert not [n for n, _, _ in reaches(predictor["egress"], "to") if n in ("data-platform", "istio-system")]
+
+
+@pytest.mark.parametrize(("namespace", "labels"), [("credit-serving", TRANSFORMER), ("credit-agents", MCP)])
+def test_both_readers_of_the_online_store_are_admitted_to_it(namespace, labels):
+    assert admits(network_policy("feast", "feast-server"), namespace, labels)
+
+
+def test_scoring_clients_reach_the_local_gateway():
+    policy = network_policy("ml-serving/base", "allow-credit-clients-to-local-gateway")
+    for namespace, labels in (
+        ("credit-serving", TRANSFORMER),
+        ("credit-agents", MCP),
+        ("data-platform", {}),
+        ("platform-ingress", {}),
+    ):
+        assert admits(policy, namespace, labels), namespace
+    assert not admits(policy, "credit-agents", {"app.kubernetes.io/name": "insights-mcp"})
+
+
+def test_the_external_route_exposes_only_predictions():
+    [route] = [
+        o for o in platform_objects()
+        if o["kind"] == "HTTPRoute" and o["metadata"]["name"] == "credit-scorer"
+    ]  # fmt: skip
+    [rule] = route["spec"]["rules"]
+    assert [match["path"] for match in rule["matches"]] == [
+        {"type": "Exact", "value": "/v1/models/credit-scorer:predict"}
+    ]
+    [rewrite] = rule["filters"]
+    assert rewrite["urlRewrite"]["hostname"] == "credit-scorer.credit-serving.svc.cluster.local"
+    denied = next(
+        o for o in platform_objects()
+        if o["kind"] == "AuthorizationPolicy" and o["metadata"]["name"] == "platform-gateway-private-hosts"
+    )  # fmt: skip
+    hosts = denied["spec"]["rules"][0]["to"][0]["operation"]["hosts"]
+    assert set(route["spec"]["hostnames"]) <= set(hosts)

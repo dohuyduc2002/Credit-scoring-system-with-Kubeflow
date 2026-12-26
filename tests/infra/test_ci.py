@@ -20,7 +20,11 @@ ALL = list(changed.COMPONENTS)
     [
         (["ai_platform/agents/db.py"], ["agents", "integration", "infra"], ["credit-agents", "credit-airflow"]),
         (["ai_platform/serving/model.py"], ["ml", "integration", "infra"], ["credit-scorer", "credit-airflow"]),
-        (["ai_platform/inference/app.py"], ["ml", "integration", "infra"], ["credit-api", "credit-airflow"]),
+        (["ai_platform/serving/transformer.py"], ["ml", "agents", "integration", "infra"],
+         ["credit-scorer", "credit-airflow"]),
+        (["ai_platform/features/online.py"],
+         ["orchestration", "ml", "features", "agents", "integration", "infra"],
+         ["credit-scorer", "credit-agents", "credit-features", "credit-airflow"]),
         (["data_platform/dbt/dbt_project.yml"], ["data", "orchestration", "streaming", "integration", "infra"],
          ["credit-airflow", "credit-data-platform", "credit-streaming"]),
         (["ai_platform/features/server.py"], ["orchestration", "features", "integration", "infra"],
@@ -79,8 +83,8 @@ class Cluster:
     def __init__(self, monkeypatch, live: bool = True, fail_at: str = ""):
         self.events: list[tuple] = []
         self.fail_at = fail_at
-        previous = {name: f"docker.io/microwave1005/{name}:0.1.0"
-                    for name in ("credit-scorer", "credit-api")}  # fmt: skip
+        previous = {name: "docker.io/microwave1005/credit-scorer:0.1.0"
+                    for name in ("credit-scorer", "credit-scorer-transformer")}  # fmt: skip
         monkeypatch.setattr(release, "live_images", lambda: previous if live else {})
         monkeypatch.setattr(release, "built", lambda: {
             "credit-scorer": "docker.io/microwave1005/credit-scorer@sha256:new"
@@ -98,7 +102,8 @@ class Cluster:
             raise RuntimeError(f"failed at {self.fail_at}")
 
     def rollout(self, images, release_id, canary=None, challenger=False) -> None:
-        self.log("rollout", release_id, images["credit-scorer"].split("/")[-1], canary, challenger)
+        model, transformer = (images[n].split("/")[-1] for n in release.COMPONENT_IMAGES.values())
+        self.log("rollout", release_id, model, transformer, canary, challenger)
 
     def deploy(self, promote: bool = True) -> None:
         release.deploy("b1", promote, canary_seconds=0, sleep=lambda _: None)
@@ -107,10 +112,12 @@ class Cluster:
 def test_release_canaries_the_challenger_then_promotes_then_rolls_out(monkeypatch):
     cluster = Cluster(monkeypatch)
     cluster.deploy()
+    new, old = "credit-scorer@sha256:new", "credit-scorer:0.1.0"
+    # The transformer keeps its image while the new model server is the canary.
     assert cluster.events == [
-        ("rollout", "b1-canary", "credit-scorer@sha256:new", 10, True),
+        ("rollout", "b1-canary", new, old, 10, True),
         ("promote",),
-        ("rollout", "b1", "credit-scorer@sha256:new", None, False),
+        ("rollout", "b1", new, new, None, False),
     ]
 
 
@@ -139,23 +146,52 @@ def test_first_release_has_no_canary(monkeypatch):
 
 @pytest.mark.parametrize(("canary", "challenger", "model"),
                          [(10, True, "challenger"), (10, False, "champion"), (None, False, "champion")])  # fmt: skip
-def test_release_overlay_pins_the_digest_and_renders(tmp_path, canary, challenger, model):
+def test_release_overlay_pins_the_digests_and_renders(tmp_path, canary, challenger, model):
     directory = INFRA / "kubernetes/ml-serving/overlays/.release-test"
-    digest = "sha256:" + "a" * 64
-    release.overlay(directory, {"credit-scorer": f"docker.io/microwave1005/credit-scorer@{digest}"},
-                    "b7", canary, challenger)  # fmt: skip
+    digests = {"credit-scorer": "sha256:" + "a" * 64, "credit-scorer-transformer": "sha256:" + "b" * 64}
+    images = {name: f"docker.io/microwave1005/credit-scorer@{d}" for name, d in digests.items()}
+    release.overlay(directory, images, "b7", canary, challenger)
     try:
         render.cache_clear()
         objects.cache_clear()
-        scorer = next(o for o in objects(directory) if o["metadata"]["name"] == "credit-scorer"
-                      and o["kind"] == "InferenceService")["spec"]["predictor"]  # fmt: skip
+        spec = next(o for o in objects(directory) if o["metadata"]["name"] == "credit-scorer"
+                    and o["kind"] == "InferenceService")["spec"]  # fmt: skip
     finally:
         (directory / "kustomization.yaml").unlink()
         directory.rmdir()
-    assert scorer["containers"][0]["image"].endswith(f"credit-scorer@{digest}")
-    assert scorer.get("canaryTrafficPercent") == canary
-    assert scorer["containers"][0]["env"][0]["value"].endswith("@" + model)
-    assert scorer["annotations"] == {"credit-platform/release": "b7"}
+    predictor, transformer = spec["predictor"], spec["transformer"]
+    assert predictor["containers"][0]["image"] == images["credit-scorer"]
+    assert transformer["containers"][0]["image"] == images["credit-scorer-transformer"]
+    assert predictor.get("canaryTrafficPercent") == canary and "canaryTrafficPercent" not in transformer
+    assert predictor["containers"][0]["env"][0]["value"].endswith("@" + model)
+    assert predictor["annotations"] == transformer["annotations"] == {"credit-platform/release": "b7"}
+
+
+def test_live_images_are_read_from_both_components(monkeypatch):
+    spec = {name: {"containers": [{"image": f"r/{name}:1"}]} for name in release.COMPONENT_IMAGES}
+    monkeypatch.setattr(release, "get", lambda *_: {"spec": spec})
+    assert release.live_images() == {
+        "credit-scorer": "r/predictor:1",
+        "credit-scorer-transformer": "r/transformer:1",
+    }
+
+
+def test_a_rollout_waits_until_both_components_have_a_new_ready_revision(monkeypatch):
+    def revisions(created: str, ready: str) -> dict:
+        return {"latestCreatedRevision": created, "latestReadyRevision": ready}
+
+    old = {"predictor": revisions("p1", "p1"), "transformer": revisions("t1", "t1")}
+    seen = [
+        old,  # before the apply
+        old,  # the controller has not caught up
+        {"predictor": revisions("p2", "p2"), "transformer": revisions("t2", "t1")},
+        {"predictor": revisions("p2", "p2"), "transformer": revisions("t2", "t2")},
+    ]
+    monkeypatch.setattr(release, "component_status", lambda: seen.pop(0))
+    monkeypatch.setattr(release, "apply", lambda *_, **__: None)
+    monkeypatch.setattr(release.time, "sleep", lambda _: None)
+    release.scorer_rollout({}, "b2")
+    assert seen == []
 
 
 @pytest.mark.parametrize("published", [False, True])
@@ -173,12 +209,12 @@ def test_built_digests_come_from_buildx_metadata(monkeypatch, tmp_path, publishe
         return subprocess.CompletedProcess(command, 0 if published else 1)
 
     monkeypatch.setattr(release.subprocess, "run", fake)
-    release.main(["build", "--tag", "c0ffee", "credit-api"])
-    reference = "docker.io/microwave1005/credit-api@sha256:abc"
-    assert release.built() == {"credit-api": reference}
-    assert "docker.io/microwave1005/credit-api:c0ffee" in commands[0]
+    release.main(["build", "--tag", "c0ffee", "credit-scorer"])
+    reference = "docker.io/microwave1005/credit-scorer@sha256:abc"
+    assert release.built() == {"credit-scorer": reference}
+    assert "docker.io/microwave1005/credit-scorer:c0ffee" in commands[0]
     create = ["docker", "buildx", "imagetools", "create", "-t",
-              "docker.io/microwave1005/credit-api:0.1.0", reference]  # fmt: skip
+              "docker.io/microwave1005/credit-scorer:0.1.0", reference]  # fmt: skip
     assert (create in commands) is not published
 
 

@@ -1,4 +1,5 @@
-# KServe predictor. Build from the repository root:
+# The KServe predictor, and with `python -m ai_platform.serving.transformer` its transformer.
+# Build from the repository root:
 #   docker build -f ai_platform/serving/Dockerfile .
 FROM ghcr.io/astral-sh/uv:0.11.32 AS uv
 
@@ -15,6 +16,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 && rm 
 COPY --from=build /opt/venv /opt/venv
 WORKDIR /app
 COPY ai_platform/__init__.py ai_platform/
+COPY ai_platform/features/__init__.py ai_platform/features/names.py ai_platform/features/online.py ai_platform/features/
 COPY ai_platform/ml/__init__.py ai_platform/ml/contract.py ai_platform/ml/features.py ai_platform/ml/
 COPY ai_platform/serving/ ai_platform/serving/
 COPY data_platform/contracts/gold_feat_applicant_credit.yml data_platform/contracts/

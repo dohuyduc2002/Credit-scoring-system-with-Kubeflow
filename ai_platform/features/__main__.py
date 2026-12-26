@@ -1,7 +1,7 @@
 """Feature store commands.
 
 python -m ai_platform.features apply        # register the definitions (idempotent)
-python -m ai_platform.features materialize  # copy gold into Redis (after each dbt run)
+python -m ai_platform.features materialize  # copy the loan history into Redis (after each dbt run)
 python -m ai_platform.features serve        # HTTP server for online reads
 python -m ai_platform.features serve --role push  # HTTP server for stream pushes
 """
@@ -28,12 +28,12 @@ def apply() -> None:
 
 
 def materialize(start: datetime = EPOCH, end: datetime | None = None) -> None:
-    """Load the latest batch row of every applicant; safe to repeat.
+    """Load the latest history of earlier loans of every applicant; safe to repeat.
 
-    The stream view is left alone: only pushes write it.
+    The application and bureau views are left alone: only the stream writes them.
     """
     end = end or datetime.now(UTC) + timedelta(days=1)
-    feature_store(overwrite_online=True).materialize(start, end, feature_views=[names.BATCH_VIEW])
+    feature_store(overwrite_online=True).materialize(start, end, feature_views=[names.HISTORY_VIEW])
 
 
 def _timestamp(value: str) -> datetime:

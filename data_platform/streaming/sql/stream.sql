@@ -1,5 +1,6 @@
 -- Kafka sinks, never dbt. bureau_merged is written by the ClickHouse sink connector (columns
--- are the Avro fields); bureau_features by the feature writer. Query both with FINAL.
+-- are the Avro fields); application_features and bureau_features by the feature writer. Query
+-- them with FINAL.
 CREATE DATABASE IF NOT EXISTS stream;
 
 CREATE TABLE IF NOT EXISTS stream.bureau_merged (
@@ -31,6 +32,45 @@ ORDER BY (sk_id_bureau, months_balance);
 
 -- pushed_timestamp is the event time given to the online store: event_timestamp, moved forward
 -- where needed so that it rises with every source_lsn of an applicant.
+CREATE TABLE IF NOT EXISTS stream.application_features (
+    sk_id_curr Int64,
+    event_timestamp DateTime64(6, 'UTC'),
+    source_lsn Int64,
+    amt_income_total Nullable(Float64),
+    amt_credit Nullable(Float64),
+    amt_annuity Nullable(Float64),
+    amt_goods_price Nullable(Float64),
+    cnt_children Nullable(Float64),
+    cnt_fam_members Nullable(Float64),
+    region_population_relative Nullable(Float64),
+    region_rating_client Nullable(Float64),
+    age_years Nullable(Float64),
+    employed_years Nullable(Float64),
+    registration_years Nullable(Float64),
+    id_publish_years Nullable(Float64),
+    own_car_age Nullable(Float64),
+    ext_source_1 Nullable(Float64),
+    ext_source_2 Nullable(Float64),
+    ext_source_3 Nullable(Float64),
+    ext_source_mean Nullable(Float64),
+    credit_income_ratio Nullable(Float64),
+    annuity_income_ratio Nullable(Float64),
+    credit_goods_ratio Nullable(Float64),
+    name_contract_type Nullable(String),
+    code_gender Nullable(String),
+    flag_own_car Nullable(String),
+    flag_own_realty Nullable(String),
+    name_income_type Nullable(String),
+    name_education_type Nullable(String),
+    name_family_status Nullable(String),
+    name_housing_type Nullable(String),
+    occupation_type Nullable(String),
+    organization_type Nullable(String),
+    pushed_timestamp DateTime64(6, 'UTC')
+)
+ENGINE = ReplacingMergeTree(source_lsn)
+ORDER BY sk_id_curr;
+
 CREATE TABLE IF NOT EXISTS stream.bureau_features (
     sk_id_curr Int64,
     event_timestamp DateTime64(6, 'UTC'),

@@ -40,14 +40,40 @@ spec:
     - to:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: credit-serving
-      ports:
-        - protocol: TCP
-          port: 8000
-    - to:
-        - namespaceSelector:
-            matchLabels:
               kubernetes.io/metadata.name: monitoring
       ports:
         - protocol: TCP
           port: 4317
+---
+# Only credit-mcp scores and reads online features: the InferenceService through Knative's local
+# gateway, and the Feast server.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: credit-mcp-online
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: credit-mcp
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: istio-system
+          podSelector:
+            matchLabels:
+              app: cluster-local-gateway
+      ports:
+        - protocol: TCP
+          port: 8081
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: data-platform
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: feast-server
+      ports:
+        - protocol: TCP
+          port: 6566

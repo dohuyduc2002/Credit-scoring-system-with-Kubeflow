@@ -1,4 +1,4 @@
-"""The platform up to the Credit API, built once by each component's own CLI in its own venv."""
+"""The platform up to the InferenceService, built once by each component's own CLI in its own venv."""
 
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parents[2]
 for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
     os.environ.pop(name, None)
 
-COMPONENTS = ("DATA", "ML", "SERVING", "API", "FEATURES", "STREAMING", "AGENTS")
+COMPONENTS = ("DATA", "ML", "SERVING", "FEATURES", "STREAMING", "AGENTS")
 
 
 def check_tools() -> None:
@@ -172,22 +172,23 @@ def champion(platform: Platform) -> None:
 
 
 def online(platform: Platform) -> None:
-    """Feast apply + materialize, both feature servers, the scorer and the Credit API."""
+    """Feast apply + materialize (loan history), both feature servers, the predictor and the transformer."""
     platform.run("FEATURES", "-m", "ai_platform.features", "apply")
     platform.run("FEATURES", "-m", "ai_platform.features", "materialize")
-    ports = {name: free_port() for name in ("feast-server", "feast-push", "scorer", "api")}
+    ports = {name: free_port() for name in ("feast-server", "feast-push", "predictor", "transformer")}
     platform.urls = {name: f"http://127.0.0.1:{port}" for name, port in ports.items()}
     for name, role in (("feast-server", "read"), ("feast-push", "push")):
         platform.start(name, "FEATURES", "-m", "ai_platform.features", "serve", "--role", role,
                        "--host", "127.0.0.1", "--port", str(ports[name]),
                        health=f"{platform.urls[name]}/health")  # fmt: skip
-    platform.start("scorer", "SERVING", "-m", "ai_platform.serving", "--model_name=credit-scorer",
-                   "--model_uri=models:/credit-underwriting@champion", f"--http_port={ports['scorer']}",
-                   health=f"{platform.urls['scorer']}/v2/models/credit-scorer/ready")  # fmt: skip
-    platform.start("api", "API", "-m", "uvicorn", "ai_platform.inference.app:create_app", "--factory",
-                   "--port", str(ports["api"]), health=f"{platform.urls['api']}/readyz",
-                   SCORER_URL=platform.urls["scorer"], FEAST_SERVER_URL=platform.urls["feast-server"],
-                   FEATURE_TIMEOUT_SECONDS="10", SCORER_TIMEOUT_SECONDS="10")  # fmt: skip
+    platform.start("predictor", "SERVING", "-m", "ai_platform.serving", "--model_name=credit-scorer",
+                   "--model_uri=models:/credit-underwriting@champion", f"--http_port={ports['predictor']}",
+                   health=f"{platform.urls['predictor']}/v2/models/credit-scorer/ready")  # fmt: skip
+    platform.start("transformer", "SERVING", "-m", "ai_platform.serving.transformer",
+                   "--model_name=credit-scorer", f"--predictor_host=127.0.0.1:{ports['predictor']}",
+                   "--predictor_request_timeout_seconds=30", f"--http_port={ports['transformer']}",
+                   health=f"{platform.urls['transformer']}/v1/models/credit-scorer",
+                   FEAST_SERVER_URL=platform.urls["feast-server"], FEATURE_TIMEOUT_SECONDS="10")  # fmt: skip
 
 
 @pytest.fixture(scope="session")

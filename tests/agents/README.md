@@ -15,5 +15,5 @@ which needs Docker.
 Real: PostgreSQL, the MCP servers, agentgateway with the deployed `config.yaml`, Bifrost with the deployed
 `config.json` (only the external API's address and model name are replaced), the Kafka broker and the A2A wire
 protocol (official `a2a-sdk` server). Stand-ins: the self-hosted and external models, the semantic layer (`evals/scripted.py`, fixed rules),
-kagent (`fake_agent.py`), the schema registry and the Credit API. Scripted runs test the platform, not the
-quality of a language model.
+kagent (`fake_agent.py`), the schema registry, the credit-scorer InferenceService and the Feast server. Scripted
+runs test the platform, not the quality of a language model.

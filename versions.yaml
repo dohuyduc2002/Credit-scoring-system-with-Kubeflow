@@ -57,7 +57,7 @@ ml:
   optuna: "5.1.0"
   optbinning: "1.1.0"
   pandas: "2.3.3"                  # 3.x is not yet accepted by kserve/kfp dependants
-  fastapi: "0.168.4"
+  fastapi: "0.168.4"               # the review and analytics APIs
   evidently: "0.7.23"
 platform:
   terraform: "1.17.3"

@@ -70,8 +70,8 @@ test-orchestration: $(DBT_PACKAGES)
 
 test-ml:
 	$(UV) run --locked --project tests/ml $(PYTEST_COV) pytest tests/ml \
-		--cov=ai_platform.ml --cov=ai_platform.inference --cov=ai_platform.serving \
-		--cov-fail-under=80
+		--cov=ai_platform.ml --cov=ai_platform.serving \
+		--cov-config=tests/ml/.coveragerc --cov-fail-under=80
 
 test-features:
 	$(UV) run --locked --project tests/features pytest tests/features -rs $(NO_SKIPS)
