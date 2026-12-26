@@ -491,8 +491,12 @@ step_agents() {
   app_psql credit -c 'GRANT credit_agents_reviewer TO credit_review'
   app_psql credit <"$ROOT/ai_platform/analytics/schema.sql"
   app_psql credit -c 'GRANT credit_analytics TO analytics'
-  kubectl exec -n data-platform deployment/airflow-scheduler -c scheduler -- \
-    sh -c 'airflow dags unpause rag_policy_ingestion && airflow dags trigger rag_policy_ingestion'
+  if kubectl get deployment airflow-scheduler -n data-platform >/dev/null 2>&1; then
+    kubectl exec -n data-platform deployment/airflow-scheduler -c scheduler -- \
+      sh -c 'airflow dags unpause rag_policy_ingestion && airflow dags trigger rag_policy_ingestion'
+  else
+    echo "warning: no Airflow yet: the policy specialist finds nothing until rag_policy_ingestion runs" >&2
+  fi
 
   # The gateway first: the agents reach the model and the tools only through it.
   kubectl apply -k "$INFRA/kubernetes/agent-gateway"

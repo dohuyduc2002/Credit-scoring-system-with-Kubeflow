@@ -1,0 +1,28 @@
+# Test only: shrink every request so the platform fits one node. Limits are left as they are.
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicy
+metadata: {name: small-test-node}
+spec:
+  matchConstraints:
+    resourceRules:
+      - {apiGroups: [""], apiVersions: [v1], operations: [CREATE], resources: [pods]}
+  failurePolicy: Fail
+  reinvocationPolicy: Never
+  mutations:
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          (has(object.spec.containers) && size(object.spec.containers) > 0 ? [JSONPatch{op: "add", path: "/spec/containers/0/resources/requests", value: {"cpu": "5m", "memory": "32Mi"}}] : [])
+          + (has(object.spec.containers) && size(object.spec.containers) > 1 ? [JSONPatch{op: "add", path: "/spec/containers/1/resources/requests", value: {"cpu": "5m", "memory": "32Mi"}}] : [])
+          + (has(object.spec.containers) && size(object.spec.containers) > 2 ? [JSONPatch{op: "add", path: "/spec/containers/2/resources/requests", value: {"cpu": "5m", "memory": "32Mi"}}] : [])
+          + (has(object.spec.containers) && size(object.spec.containers) > 3 ? [JSONPatch{op: "add", path: "/spec/containers/3/resources/requests", value: {"cpu": "5m", "memory": "32Mi"}}] : [])
+          + (has(object.spec.containers) && size(object.spec.containers) > 4 ? [JSONPatch{op: "add", path: "/spec/containers/4/resources/requests", value: {"cpu": "5m", "memory": "32Mi"}}] : [])
+          + (has(object.spec.initContainers) && size(object.spec.initContainers) > 0 ? [JSONPatch{op: "add", path: "/spec/initContainers/0/resources/requests", value: {"cpu": "5m", "memory": "32Mi"}}] : [])
+          + (has(object.spec.initContainers) && size(object.spec.initContainers) > 1 ? [JSONPatch{op: "add", path: "/spec/initContainers/1/resources/requests", value: {"cpu": "5m", "memory": "32Mi"}}] : [])
+          + (has(object.spec.initContainers) && size(object.spec.initContainers) > 2 ? [JSONPatch{op: "add", path: "/spec/initContainers/2/resources/requests", value: {"cpu": "5m", "memory": "32Mi"}}] : [])
+          + (has(object.spec.initContainers) && size(object.spec.initContainers) > 3 ? [JSONPatch{op: "add", path: "/spec/initContainers/3/resources/requests", value: {"cpu": "5m", "memory": "32Mi"}}] : [])
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata: {name: small-test-node}
+spec: {policyName: small-test-node}

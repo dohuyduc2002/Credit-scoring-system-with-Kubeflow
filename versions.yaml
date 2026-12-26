@@ -71,3 +71,6 @@ platform:
   opentelemetry_sdk: "1.46.2"
   filebeat: "9.6.0"
   kubediagrams: "0.9.0"
+  kind: "0.33.0"                   # tests/cluster
+  kind_node: "1.36.1"
+  prometheus_operator_crds: "0.92.1"

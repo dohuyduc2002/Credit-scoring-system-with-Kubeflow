@@ -1,0 +1,39 @@
+# One kagent turn on a kind cluster (tests/cluster). Separate from ci.yaml: it takes much longer.
+name: cluster
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: [infra/**, ai_platform/agents/**, tests/cluster/**, versions.yaml]
+  push:
+    # claude/wonderful-cori-t0f57o: remove once this branch is merged or the job has been verified.
+    branches: [main, claude/wonderful-cori-t0f57o]
+    paths: [infra/**, ai_platform/agents/**, tests/cluster/**, versions.yaml, .github/workflows/cluster.yaml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cluster-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  agent-turn:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - name: Install kind and kustomize
+        run: |
+          infra/jenkins/install-tools.sh "$HOME/.local/bin"
+          version=$(awk '$1 == "kind:" { gsub(/"/, "", $2); print $2 }' versions.yaml)
+          release=https://github.com/kubernetes-sigs/kind/releases/download/v$version
+          curl -fsSL -o kind-linux-amd64 "$release/kind-linux-amd64"
+          curl -fsSL "$release/kind-linux-amd64.sha256sum" | sha256sum -c -
+          install -m 0755 kind-linux-amd64 "$HOME/.local/bin/kind"
+          rm kind-linux-amd64
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          sudo sysctl -q fs.inotify.max_user_watches=524288 fs.inotify.max_user_instances=512
+      - run: make smoke-agents
