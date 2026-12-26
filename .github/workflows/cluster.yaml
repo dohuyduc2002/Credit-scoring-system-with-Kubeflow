@@ -1,4 +1,5 @@
-# One kagent turn on a kind cluster (tests/cluster). Separate from ci.yaml: it takes much longer.
+# Installs on kind clusters (tests/cluster): one kagent turn, and the parts it does not need.
+# Separate from ci.yaml: it takes much longer.
 name: cluster
 
 on:
@@ -18,11 +19,17 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  agent-turn:
+  install:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [agents, kubeflow, monitoring, openmetadata]
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          submodules: true
       - name: Free disk space
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
       - name: Install kind and kustomize
@@ -35,5 +42,10 @@ jobs:
           install -m 0755 kind-linux-amd64 "$HOME/.local/bin/kind"
           rm kind-linux-amd64
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          sudo sysctl -q fs.inotify.max_user_watches=524288 fs.inotify.max_user_instances=512
+          # vm.max_map_count is what OpenSearch, under OpenMetadata, asks of its node.
+          sudo sysctl -q fs.inotify.max_user_watches=524288 fs.inotify.max_user_instances=512 \
+            vm.max_map_count=262144
       - run: make smoke-agents
+        if: matrix.part == 'agents'
+      - run: make smoke-platform PART=${{ matrix.part }}
+        if: matrix.part != 'agents'

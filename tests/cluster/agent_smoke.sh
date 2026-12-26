@@ -6,70 +6,33 @@
 # Needs docker, kind, kubectl, helm, kustomize, go, openssl, git and a Linux host with cgroup v2.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-HERE="$ROOT/tests/cluster"
+# shellcheck source=tests/cluster/lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 CLUSTER=credit-smoke
 AGENTS_IMAGE=docker.io/microwave1005/credit-agents:0.1.0
 
-version() {
-  awk -v key="$1:" '$1 == key { gsub(/"/, "", $2); print $2; found = 1; exit }
-    END { exit !found }' "$ROOT/versions.yaml"
-}
-say() { echo "==> $*"; }
-
-[ "$(stat -fc %T /sys/fs/cgroup)" = cgroup2fs ] || {
-  echo "the agent sandbox needs cgroup v2" >&2
-  exit 1
-}
-
-# Its own kubeconfig: the installer acts on the current context, which must be this cluster only.
-KUBECONFIG=$(mktemp)
-export KUBECONFIG
-
-diagnose() {
-  set +e
-  say "pods"
-  kubectl get pods -A -o wide
-  say "warnings"
-  kubectl get events -A --field-selector type=Warning --sort-by=.lastTimestamp | tail -30
+diagnose_agents() {
   say "kagent resources"
   kubectl get agents.api.kagent.dev,harnesses.api.kagent.dev,remotemcpservers.api.kagent.dev \
     -n credit-agents -o yaml | tail -120
-  for target in credit-serving/smoke-model kagent/kagent-controller kagent/kagent-default \
-    agent-gateway/agent-gateway llm-gateway/bifrost ate-system/ate-controller ate-system/ate-api-server \
-    ate-system/atenet-router ate-system/atenet-egress credit-agents/credit-mcp; do
+  for target in credit-serving/deployment/smoke-model kagent/deployment/kagent-controller \
+    kagent/deployment/kagent-default agent-gateway/deployment/agent-gateway \
+    llm-gateway/deployment/bifrost ate-system/deployment/ate-controller \
+    ate-system/deployment/ate-api-server ate-system/deployment/atenet-egress \
+    ate-system/daemonset/atelet; do
     say "logs $target"
-    kubectl logs -n "${target%/*}" "deployment/${target#*/}" --all-containers --tail=60 | cut -c1-600
+    kubectl logs -n "${target%%/*}" "${target#*/}" --all-containers --tail=60 | cut -c1-600
   done
-  say "logs atelet"
-  kubectl logs -n ate-system daemonset/atelet --tail=60 | cut -c1-600
 }
+EXTRA_DIAGNOSTICS=diagnose_agents
 
-finish() {
-  local status=$?
-  [ "$status" = 0 ] || diagnose
-  if [ -n "${KEEP:-}" ]; then
-    say "cluster kept: KUBECONFIG=$KUBECONFIG"
-  else
-    kind delete cluster --name "$CLUSTER"
-    rm -f "$KUBECONFIG"
-  fi
-}
-
-say "create the cluster"
-kind create cluster --name "$CLUSTER" --config "$HERE/kind.yaml" \
-  --image "kindest/node:v$(version kind_node)" --wait 5m
-trap finish EXIT
-kubectl apply -f "$HERE/small-node.yaml"
+new_cluster
 
 say "build and load the agents image"
 docker build -q -f "$ROOT/ai_platform/agents/Dockerfile" -t "$AGENTS_IMAGE" "$ROOT"
 kind load docker-image --name "$CLUSTER" "$AGENTS_IMAGE"
 
-# Only the monitoring CRDs: the charts and overlays declare ServiceMonitors.
-for kind in servicemonitors podmonitors prometheusrules; do
-  kubectl apply --server-side -f "https://raw.githubusercontent.com/prometheus-operator/prometheus-operator/v$(version prometheus_operator_crds)/example/prometheus-operator-crd/monitoring.coreos.com_$kind.yaml"
-done
+monitoring_crds
 
 say "install the platform parts the agents need"
 DEX_USER_PASSWORD_HASH=unused-in-this-test "$ROOT/infra/install.sh" \
@@ -91,7 +54,13 @@ say "ask the coordinator"
 report=$(kubectl exec -i -n credit-agents deployment/credit-review-api -- python - <"$HERE/ask.py" | tail -1)
 echo "$report"
 say "model requests"
-kubectl logs -n credit-serving deployment/smoke-model | grep '^{'
+requests=$(kubectl logs -n credit-serving deployment/smoke-model | grep '^{')
+echo "$requests"
+python3 -c 'import json, sys
+offered = {name for line in sys.argv[1].splitlines() for name in json.loads(line)["tools"]}
+unwanted = offered & {"bash", "list_files", "grep_file", "ask_user"}
+assert not unwanted, f"the agents were offered {sorted(unwanted)}"
+assert "knowledge_search" in offered, offered' "$requests"
 
 chunk=$(python3 -c 'import json, sys
 report = json.loads(sys.argv[1])

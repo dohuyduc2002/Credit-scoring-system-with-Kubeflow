@@ -32,6 +32,12 @@ config:
       traces:
         endpoint: http://otel-collector.monitoring.svc.cluster.local:4317
       captureContent: false   # prompts and tool results contain applicant data
+    # The credit agents work through their MCP tools only: no shell, and no question the headless
+    # review flow could never answer. kagent offers no switch for its file read and write tools.
+    builtinTools:
+      disableBash: true
+      disableFileSearch: true
+      disableAskUser: true
 
 controller:
   replicas: 2

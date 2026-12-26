@@ -48,10 +48,10 @@ def test_the_scripted_coordinator_delegates_then_reports_the_citation():
 
 
 def test_the_smoke_script_reads_versions_that_exist():
-    script = (CLUSTER / "agent_smoke.sh").read_text()
+    script = "".join(path.read_text() for path in sorted(CLUSTER.glob("*.sh")))
     workflow = (ROOT / ".github/workflows/cluster.yaml").read_text()
     keys = set(re.findall(r"\$\(version (\w+)\)", script))
     pins = {key for group in versions().values() for key in group}
     assert keys and keys <= pins, keys
-    assert "make smoke-agents" in workflow
+    assert "make smoke-agents" in workflow and "make smoke-platform PART=" in workflow
     assert all(re.search(r"@v\d+\.\d+\.\d+$", use) for use in re.findall(r"uses: (\S+)", workflow))
