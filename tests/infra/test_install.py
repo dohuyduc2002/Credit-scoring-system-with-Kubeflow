@@ -116,6 +116,38 @@ def test_every_substrate_credential_is_created_before_its_chart(full_run):
     assert last < next(i for i, c in enumerate(commands) if "substrate-podcert" in c)
 
 
+def test_openmetadata_asks_for_no_secret_of_the_airflow_it_does_not_bundle():
+    values = yaml.safe_load((INFRA / "helm/openmetadata/values.yaml").read_text())
+    client = values["openmetadata"]["config"]["pipelineServiceClientConfig"]
+    assert client["enabled"] is False and client["airflow"]["auth"]["enabled"] is False
+
+
+def test_only_gke_nodes_keep_the_cni_path_of_gke(tmp_path):
+    patch = INFRA / "kubeflow/manifests/common/istio/istio-install/components/gke-cni/gke-cni-patch.yaml"
+    assert "path: /home/kubernetes/bin" in patch.read_text()
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for provider, expected in (("gce://project/zone/node", "/home/kubernetes/bin"),
+                               ("azure:///subscriptions/x", "/opt/cni/bin")):  # fmt: skip
+        applied = tmp_path / "applied.yaml"
+        fakes = {
+            "kubectl": f'case "$*" in "get nodes"*) echo "{provider}";; "apply --server-side"*) '
+            f'cp "${{@: -1}}" "{applied}";; esac',
+            "kustomize": 'echo "          path: /home/kubernetes/bin"',
+            "git": ":",
+        }
+        for name, script in fakes.items():
+            (bin_dir / name).write_text(f"#!/usr/bin/env bash\n{script}\n")
+            (bin_dir / name).chmod(0o755)
+        done = subprocess.run(
+            ["bash", str(INFRA / "install.sh"), "kubeflow"],
+            env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"},
+            capture_output=True, text=True, check=False, timeout=60,
+        )  # fmt: skip
+        assert done.returncode == 0, done.stderr
+        assert applied.read_text().split()[-1] == expected
+
+
 def test_existing_namespaces_keep_their_labels(full_run):
     """The fake cluster has every namespace, so none may be written again."""
     commands = calls(full_run[0])

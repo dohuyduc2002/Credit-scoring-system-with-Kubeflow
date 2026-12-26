@@ -29,6 +29,11 @@ openmetadata:
       initialSize: 2
     pipelineServiceClientConfig:
       enabled: false
+      # The chart tests `enabled | default true`, which is true for false: without this it still reads
+      # the bundled Airflow's password Secret, which does not exist, and the server never starts.
+      airflow:
+        auth:
+          enabled: false
     # The chart defaults are public keys; infra/install.sh generates these two.
     jwtTokenConfiguration:
       keysSecret:

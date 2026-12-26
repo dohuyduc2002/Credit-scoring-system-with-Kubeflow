@@ -307,6 +307,12 @@ step_kubeflow() {
   local rendered attempt
   rendered=$(mktemp)
   kustomize build "$INFRA/kubeflow" >"$rendered"
+  # The overlay is GKE's, whose nodes keep CNI plugins in /home/kubernetes/bin. Anywhere else the
+  # Istio CNI plugin would not be found there, and no new pod could start.
+  if [[ $(kubectl get nodes -o 'jsonpath={.items[0].spec.providerID}') != gce://* ]]; then
+    sed 's|path: /home/kubernetes/bin$|path: /opt/cni/bin|' "$rendered" >"$rendered.cni"
+    mv "$rendered.cni" "$rendered"
+  fi
   # Custom resources fail until their CRDs and webhooks are ready, so retry.
   for attempt in $(seq 1 30); do
     kubectl apply --server-side --force-conflicts -f "$rendered" && break
