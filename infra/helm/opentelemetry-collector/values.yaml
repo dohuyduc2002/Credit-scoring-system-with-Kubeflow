@@ -1,5 +1,5 @@
-# open-telemetry/opentelemetry-collector chart 0.185.0: OTLP in, Jaeger out.
-# Applications send to http://otel-collector.monitoring:4317.
+# open-telemetry/opentelemetry-collector chart 0.185.0: OTLP in; every trace out to Jaeger, AI traces also
+# to MLflow. Applications send to http://otel-collector.monitoring:4317.
 fullnameOverride: otel-collector
 mode: deployment
 
@@ -17,17 +17,67 @@ config:
       check_interval: 5s
       limit_percentage: 80
       spike_limit_percentage: 25
+    # MLflow gets the AI spans only: kagent's agents, agentgateway's model and tool calls, and the two
+    # model-serving services. Span events quote errors, which may hold applicant data, so none are sent.
+    filter/mlflow:
+      error_mode: ignore
+      traces:
+        span:
+          - >-
+            resource.attributes["service.namespace"] != "credit-agents"
+            and resource.attributes["service.name"] != "agentgateway"
+            and resource.attributes["service.name"] != "credit-scorer-transformer"
+            and resource.attributes["service.name"] != "credit-scorer"
+        spanevent:
+          - 'true'
+    transform/mlflow:
+      error_mode: ignore
+      trace_statements:
+        - context: span
+          statements:
+            # Prompts, answers, tool data, error text and query strings, whatever the producer captured.
+            - >-
+              delete_matching_keys(span.attributes, "^(gen_ai\\.(input\\.|output\\.|prompt|completion|system_instructions|tool\\.call\\.)|gcp\\.vertex\\.agent\\.(llm_|tool_|data)|mlflow\\.span(Inputs|Outputs)|(input|output)\\.value|llm\\.(input|output|prompt|completion)|exception\\.|url\\.(full|query)|http\\.(url|target))")
+            - set(span.status.message, "")
+            # An agent and the transformer are called by services MLflow does not get. Their server span
+            # starts the trace there; without this it would have no root and never finish.
+            - >-
+              set(span.parent_span_id, SpanID(0x0000000000000000)) where span.kind == SPAN_KIND_SERVER
+              and (resource.attributes["service.namespace"] == "credit-agents"
+              or resource.attributes["service.name"] == "credit-scorer-transformer")
+            # One experiment holds every producer's traces: tag each with its own, to search by.
+            - >-
+              set(span.attributes["mlflow.traceTag.service"], resource.attributes["service.name"])
+              where span.parent_span_id == SpanID(0x0000000000000000)
+    batch/mlflow:
+      # MLflow refuses a request with more than 10000 spans.
+      send_batch_size: 1000
+      send_batch_max_size: 1000
   exporters:
     otlp/jaeger:
       endpoint: jaeger.monitoring:4317
       tls:
         insecure: true
+    # MLflow takes OTLP over HTTP only, at <endpoint>/v1/traces, and needs an experiment id. Experiment 0 is
+    # in every MLflow database from the start, so nothing has to exist before this collector is installed
+    # (before MLflow is). The analytics agent writes its own traces to the experiment "credit-analytics".
+    otlp_http/mlflow:
+      endpoint: http://mlflow.mlflow:5000
+      headers:
+        x-mlflow-experiment-id: "0"
+      sending_queue:
+        # Bounded, so an MLflow outage costs traces and not the collector's memory.
+        queue_size: 100
   service:
     pipelines:
       traces:
         receivers: [otlp]
         processors: [memory_limiter, batch]
         exporters: [otlp/jaeger]
+      traces/mlflow:
+        receivers: [otlp]
+        processors: [memory_limiter, filter/mlflow, transform/mlflow, batch/mlflow]
+        exporters: [otlp_http/mlflow]
       metrics: null
       logs: null
 

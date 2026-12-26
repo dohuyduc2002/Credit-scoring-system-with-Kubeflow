@@ -1,6 +1,5 @@
 """The workflow: models propose, code queries, computes and checks, a person passes each gate."""
 
-import contextvars
 import functools
 import logging
 import operator
@@ -15,7 +14,7 @@ from langgraph.errors import GraphRecursionError
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, Send, interrupt
 
-from ai_platform.analytics import checks, citations, verdicts
+from ai_platform.analytics import checks, citations, tracing, verdicts
 from ai_platform.analytics.dashboard import build_spec, digest
 from ai_platform.analytics.llm import ModelAnswerInvalid, ask, delimit, prompt
 from ai_platform.analytics.loop import run as run_async
@@ -222,8 +221,8 @@ class Workflow:
         if state.get("clarifications"):
             user += "\n" + delimit("analyst_answers", state["clarifications"])
         user += f"\nLast complete month in the data: {last_complete_month(catalog)}"
-        # An empty context: the agent is not a subgraph of this run and saves no checkpoints.
-        scope = contextvars.Context().run(run_async, self._scope_agent(user)).model_dump()
+        # An empty context but for the trace: the agent is no subgraph of this run and saves no checkpoints.
+        scope = tracing.detached().run(run_async, self._scope_agent(user)).model_dump()
         known = metric_map(catalog)
         scope["metrics"] = [name for name in scope["metrics"] if name in known]
         update = {"catalog": catalog, "scope": scope, "status": "running"}

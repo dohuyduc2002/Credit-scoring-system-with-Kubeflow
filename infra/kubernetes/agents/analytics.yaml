@@ -1,6 +1,6 @@
 # analytics-api: the LangGraph analytics agent (ai_platform/analytics). It reaches the model and the
-# metrics only through agentgateway, and publishes to Metabase after a person approves. Secrets created
-# outside git:
+# metrics only through agentgateway, publishes to Metabase after a person approves and sends its traces to
+# MLflow. Secrets created outside git:
 #   credit-analytics-app-db: APP_DB_USER, APP_DB_PASSWORD (a login granted credit_analytics)
 #   credit-analytics-auth: ANALYTICS_ANALYST_TOKENS, a JSON object of analyst name to token
 #   gateway-key-analytics-agent: apiKey
@@ -137,3 +137,8 @@ spec:
             matchLabels: {kubernetes.io/metadata.name: agent-gateway}
       ports:
         - {protocol: TCP, port: 8080}
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: mlflow}
+      ports:
+        - {protocol: TCP, port: 5000}  # traces

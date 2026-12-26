@@ -22,8 +22,18 @@ continues and says so in its limitations.
 | `ANALYTICS_WORKERS` | runs in parallel per replica, default `2` |
 | `METABASE_URL`, `METABASE_PUBLISHER_EMAIL`, `METABASE_PUBLISHER_PASSWORD` | the `analytics-publisher` account |
 | `METABASE_PUBLIC_URL` | base of the dashboard link shown to analysts, default `METABASE_URL` |
+| `MLFLOW_TRACKING_URI`, `MLFLOW_EXPERIMENT_NAME` | traces go there; no URI, no traces. Experiment default `credit-analytics` |
+| `ANALYTICS_TRACE_CONTENT` | `false` leaves prompts, answers, tool data and errors out of traces, default `true` |
 
 Limits are in `policy.yaml`.
+
+## Traces
+
+With `MLFLOW_TRACKING_URI` set, every stretch of a run between two gates is one MLflow trace: stages, prompts
+and answers, tool calls and token use, with the analysis id as the session and as the tag `analysis_id`.
+The default is to keep the content, because the model sees only aggregated metrics with small groups
+suppressed; the analyst's question, comments and name are in it too. Sending happens in the background: a run
+never fails or waits for MLflow, and a restart waits at most 5 seconds for the server.
 
 ## Run
 

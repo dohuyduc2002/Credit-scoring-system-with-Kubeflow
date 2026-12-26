@@ -12,6 +12,7 @@ from langgraph.types import Command
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
+from ai_platform.analytics import tracing
 from ai_platform.analytics.dashboard import publisher_from_env
 from ai_platform.analytics.graph import build, pending_gate, view
 from ai_platform.analytics.llm import chat_model
@@ -139,12 +140,13 @@ class Service:
         else:
             start = {"analysis_id": id_, "question": row["question"], "decisions": []}
         if start is not None or snapshot.next:
-            stream = self.graph.stream(start, config, stream_mode=["tasks", "values"], durability="sync")
-            for mode, event in stream:
-                if mode == "tasks" and "input" in event:
-                    self.store.update(id_, stage=event["name"])
-                elif mode == "values":
-                    self.store.update(id_, view=view(event))
+            with tracing.analysis(id_):
+                stream = self.graph.stream(start, config, stream_mode=["tasks", "values"], durability="sync")
+                for mode, event in stream:
+                    if mode == "tasks" and "input" in event:
+                        self.store.update(id_, stage=event["name"])
+                    elif mode == "values":
+                        self.store.update(id_, view=view(event))
         self._settle(id_, config)
 
     def _settle(self, id_: str, config: dict) -> None:
@@ -165,6 +167,7 @@ class Service:
 
 def build_service() -> Service:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    tracing.start()
     conninfo = app_db_conninfo()
     saver, _ = checkpointer(conninfo)
     semantic = SemanticLayer(require("SEMANTIC_MCP_URL"), require("GATEWAY_API_KEY"))

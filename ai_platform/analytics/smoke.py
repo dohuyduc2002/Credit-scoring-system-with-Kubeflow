@@ -9,6 +9,7 @@ import sys
 
 from langgraph.checkpoint.memory import InMemorySaver
 
+from ai_platform.analytics import tracing
 from ai_platform.analytics.__main__ import LazyPublisher, run
 from ai_platform.analytics.graph import build
 from ai_platform.analytics.llm import chat_model
@@ -42,6 +43,7 @@ def main(model=None, semantic=None) -> None:
         semantic = semantic or SemanticLayer(require("SEMANTIC_MCP_URL"), require("GATEWAY_API_KEY"))
     except ConfigError as error:
         raise SystemExit(f"smoke test not run: {error}") from None
+    tracing.start()
     workflow, graph = build(model, semantic, LazyPublisher(), InMemorySaver())
     state = run(graph, workflow, sys.argv[1] if len(sys.argv) > 1 else QUESTION, approve)
     gate = state.get("gate")

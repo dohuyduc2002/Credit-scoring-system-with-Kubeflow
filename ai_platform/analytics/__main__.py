@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 
+from ai_platform.analytics import tracing
 from ai_platform.analytics.dashboard import publisher_from_env
 from ai_platform.analytics.graph import build, pending_gate
 from ai_platform.analytics.llm import chat_model
@@ -41,7 +42,8 @@ def run(graph, workflow, question: str, approve=decide) -> dict:
     config = workflow.config(analysis_id)
     start = {"analysis_id": analysis_id, "question": question, "decisions": []}
     while True:
-        graph.invoke(start, config)
+        with tracing.analysis(analysis_id):
+            graph.invoke(start, config)
         snapshot = graph.get_state(config)
         gate = pending_gate(snapshot)
         answer = approve(gate) if gate else None
@@ -54,6 +56,7 @@ def run(graph, workflow, question: str, approve=decide) -> dict:
 def main() -> None:
     if len(sys.argv) != 2:
         raise SystemExit('usage: python -m ai_platform.analytics "question"')
+    tracing.start()
     semantic = SemanticLayer(require("SEMANTIC_MCP_URL"), require("GATEWAY_API_KEY"))
     workflow, graph = build(chat_model(), semantic, LazyPublisher(), InMemorySaver())
     state = run(graph, workflow, sys.argv[1])
