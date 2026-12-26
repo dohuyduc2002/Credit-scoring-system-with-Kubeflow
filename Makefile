@@ -26,13 +26,14 @@ NO_SKIPS = 2>&1 | awk '{ print; fflush() } /[0-9]+ skipped/ { found = 1 } END { 
 DBT_PACKAGES := data_platform/dbt/dbt_packages/dbt_context_engineering/dbt_project.yml
 
 .PHONY: lint test test-data test-orchestration test-ml test-features test-streaming test-agents test-analytics \
-	test-integration test-infra jenkins-check smoke-agents smoke-platform dbt-parse validate terraform-validate images push-images
+	test-integration test-infra jenkins-check smoke-agents smoke-ml smoke-platform dbt-parse validate terraform-validate images push-images
 
 lint:
 	$(RUFF) check --select E4,E7,E9,F,I --target-version py312 --per-file-ignores 'tests/**:E402' \
 		--extend-exclude infra/kubeflow/manifests ai_platform data_platform infra tests scripts
 	$(SHELLCHECK) infra/install.sh infra/jenkins/install-tools.sh tests/cluster/agent_smoke.sh \
-		tests/cluster/platform_smoke.sh tests/cluster/lib.sh tests/jenkins/check.sh \
+		tests/cluster/platform_smoke.sh tests/cluster/ml_smoke.sh tests/cluster/lib.sh \
+		tests/jenkins/check.sh \
 		infra/kubernetes/data-platform/10-databases.sh
 
 test: test-data test-orchestration test-ml test-features test-streaming test-agents test-analytics \
@@ -46,7 +47,11 @@ smoke-agents:
 jenkins-check:
 	tests/jenkins/check.sh
 
-# make smoke-platform PART=kubeflow|monitoring|openmetadata
+# The model from data to a prediction, through Kubeflow Pipelines and KServe.
+smoke-ml:
+	tests/cluster/ml_smoke.sh
+
+# make smoke-platform PART=monitoring|openmetadata
 smoke-platform:
 	tests/cluster/platform_smoke.sh $(PART)
 

@@ -1,4 +1,5 @@
-# Installs on kind clusters (tests/cluster): one kagent turn, and the parts it does not need.
+# Installs on kind clusters (tests/cluster): one kagent turn, the model from data to prediction on
+# Kubeflow, monitoring and OpenMetadata.
 # Separate from ci.yaml: it takes much longer.
 name: cluster
 
@@ -21,11 +22,15 @@ concurrency:
 jobs:
   install:
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    timeout-minutes: 100
     strategy:
       fail-fast: false
       matrix:
-        part: [agents, kubeflow, monitoring, openmetadata]
+        include:
+          - {part: agents, run: make smoke-agents}
+          - {part: ml, run: make smoke-ml}
+          - {part: monitoring, run: make smoke-platform PART=monitoring}
+          - {part: openmetadata, run: make smoke-platform PART=openmetadata}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -45,7 +50,4 @@ jobs:
           # vm.max_map_count is what OpenSearch, under OpenMetadata, asks of its node.
           sudo sysctl -q fs.inotify.max_user_watches=524288 fs.inotify.max_user_instances=512 \
             vm.max_map_count=262144
-      - run: make smoke-agents
-        if: matrix.part == 'agents'
-      - run: make smoke-platform PART=${{ matrix.part }}
-        if: matrix.part != 'agents'
+      - run: ${{ matrix.run }}

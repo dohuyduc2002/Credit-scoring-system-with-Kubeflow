@@ -53,5 +53,5 @@ def test_the_smoke_script_reads_versions_that_exist():
     keys = set(re.findall(r"\$\(version (\w+)\)", script))
     pins = {key for group in versions().values() for key in group}
     assert keys and keys <= pins, keys
-    assert "make smoke-agents" in workflow and "make smoke-platform PART=" in workflow
+    assert all(f"make {target}" in workflow for target in ("smoke-agents", "smoke-ml", "smoke-platform"))
     assert all(re.search(r"@v\d+\.\d+\.\d+$", use) for use in re.findall(r"uses: (\S+)", workflow))
