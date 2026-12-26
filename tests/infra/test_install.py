@@ -116,6 +116,15 @@ def test_every_substrate_credential_is_created_before_its_chart(full_run):
     assert last < next(i for i, c in enumerate(commands) if "substrate-podcert" in c)
 
 
+def test_the_profile_namespace_is_adopted_by_its_profile(full_run):
+    """The installer creates it first, to hold the pipelines' secret."""
+    profile = yaml.safe_load(
+        (INFRA / "kubeflow/manifests/common/user-namespace/base/profile-instance.yaml").read_text()
+    )
+    namespace, owner = profile["metadata"]["name"], profile["spec"]["owner"]["name"]
+    assert ["kubectl", "annotate", "namespace", namespace, f"owner={owner}", "--overwrite"] in calls(full_run[0])
+
+
 def test_openmetadata_asks_for_no_secret_of_the_airflow_it_does_not_bundle():
     values = yaml.safe_load((INFRA / "helm/openmetadata/values.yaml").read_text())
     client = values["openmetadata"]["config"]["pipelineServiceClientConfig"]

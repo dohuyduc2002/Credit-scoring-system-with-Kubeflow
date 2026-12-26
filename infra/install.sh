@@ -9,6 +9,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 INFRA="$ROOT/infra"
 PROFILE_NS=kubeflow-user-example-com
+PROFILE_OWNER=user@example.com   # the owner in the overlay's Profile
 STEPS=(namespaces keda secrets kubeflow gateway monitoring storage databases features
   strimzi flink streaming airflow mlflow openmetadata serving llm-gateway agents)
 
@@ -51,6 +52,9 @@ step_namespaces() { kubectl apply -k "$INFRA/kubernetes/namespaces"; }
 step_secrets() {
   local ns
   for ns in auth oauth2-proxy kubeflow ate-system "$PROFILE_NS"; do ensure_namespace "$ns"; done
+  # Kubeflow's profile controller adopts a namespace that already exists only if it names the same
+  # owner. Otherwise the profile gets no default-editor account, and no pipeline can run.
+  kubectl annotate namespace "$PROFILE_NS" "owner=$PROFILE_OWNER" --overwrite >/dev/null
 
   # Kubeflow: replaces the well-known credentials the overlay deletes.
   if ! exists auth dex-passwords; then
