@@ -3,7 +3,8 @@ name: ci
 on:
   pull_request:
   push:
-    branches: [main]
+    # claude/wonderful-cori-t0f57o: remove once this branch is merged or CI has been verified.
+    branches: [main, claude/wonderful-cori-t0f57o]
 
 permissions:
   contents: read
