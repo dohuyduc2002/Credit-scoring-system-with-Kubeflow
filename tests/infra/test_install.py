@@ -116,6 +116,13 @@ def test_every_substrate_credential_is_created_before_its_chart(full_run):
     assert last < next(i for i, c in enumerate(commands) if "substrate-podcert" in c)
 
 
+def test_existing_namespaces_keep_their_labels(full_run):
+    """The fake cluster has every namespace, so none may be written again."""
+    commands = calls(full_run[0])
+    assert ["kubectl", "get", "namespace", "kagent"] in commands
+    assert not [c for c in commands if c[:3] == ["kubectl", "create", "namespace"]]
+
+
 def test_the_source_schema_exists_before_the_connector(full_run):
     commands = [" ".join(call).replace(f"{INFRA}/", "") for call in calls(full_run[0])]
     order = [

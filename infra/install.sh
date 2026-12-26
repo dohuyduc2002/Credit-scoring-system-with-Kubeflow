@@ -40,8 +40,10 @@ secret() {
   kubectl create secret generic "$2" -n "$1" --from-env-file=/dev/stdin
 }
 
+# Create only what is missing: applying a bare manifest over an existing namespace removes the labels
+# the namespaces step set, and NetworkPolicies select on them.
 ensure_namespace() {
-  kubectl create namespace "$1" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  kubectl get namespace "$1" >/dev/null 2>&1 || kubectl create namespace "$1" >/dev/null
 }
 
 step_namespaces() { kubectl apply -k "$INFRA/kubernetes/namespaces"; }
