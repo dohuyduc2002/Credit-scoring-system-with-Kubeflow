@@ -34,7 +34,7 @@ uv run --project ai_platform/analytics pytest -c tests/analytics/pytest.ini test
 ```
 
 The tests use a scripted model and a stand-in MCP server started with the environment of
-`ai_platform/agents`. PostgreSQL must be installed (`PG_BIN` if not `/usr/lib/postgresql/16/bin`).
+`ai_platform/agents`. PostgreSQL must be installed (the newest under `/usr/lib/postgresql`, or set `PG_BIN`).
 
 ## Smoke test against a real model
 

@@ -82,7 +82,8 @@ def free_port() -> int:
 @pytest.fixture(scope="session")
 def postgres():
     """A private cluster. PostgreSQL refuses to run as root, so root delegates to the postgres user."""
-    bin_dir = Path(os.environ.get("PG_BIN", "/usr/lib/postgresql/16/bin"))
+    installed = sorted(Path("/usr/lib/postgresql").glob("*/bin"), key=lambda p: int(p.parent.name))
+    bin_dir = Path(os.environ.get("PG_BIN") or next(reversed(installed), "/usr/lib/postgresql"))
     if not (bin_dir / "initdb").exists():
         pytest.fail(f"no PostgreSQL binaries in {bin_dir}; set PG_BIN")
     base = Path(tempfile.mkdtemp(prefix="agents-pg-", dir="/var/tmp"))

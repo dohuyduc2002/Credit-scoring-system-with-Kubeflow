@@ -7,7 +7,7 @@ export KAFKA_HOME=/path/to/kafka_2.13-4.3.1     # unpacked from archive.apache.o
 uv run --project ai_platform/agents pytest -c tests/agents/pytest.ini tests/agents
 ```
 
-PostgreSQL with pgvector must be installed (`PG_BIN` if not `/usr/lib/postgresql/16/bin`). The binary is at
+PostgreSQL with pgvector must be installed (the newest under `/usr/lib/postgresql`, or set `PG_BIN`). The binary is at
 `https://github.com/agentgateway/agentgateway/releases/download/v1.8.1/agentgateway-linux-amd64`, with its
 `.sha256` beside it. Bifrost has no release download: the install script copies it out of the pinned image,
 which needs Docker.
