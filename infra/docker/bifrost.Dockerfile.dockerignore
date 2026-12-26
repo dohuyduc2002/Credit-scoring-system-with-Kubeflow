@@ -1,0 +1,3 @@
+# Read instead of the root .dockerignore when building bifrost.Dockerfile.
+*
+!infra/bifrost

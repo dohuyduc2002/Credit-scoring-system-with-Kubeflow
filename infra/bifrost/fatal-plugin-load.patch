@@ -1,0 +1,12 @@
+--- a/transports/bifrost-http/server/plugins.go
++++ b/transports/bifrost-http/server/plugins.go
+@@ -413,7 +413,8 @@
+ 			// Use cfg.Name since plugin may be nil when InstantiatePlugin returns an error
+ 			s.Config.UpdatePluginOverallStatus(cfg.Name, cfg.Name, schemas.PluginStatusError,
+ 				[]string{fmt.Sprintf("error loading plugin %s: %v", cfg.Name, err)}, []schemas.PluginType{})
+-			continue
++			// Serving without a configured plugin would drop whatever it enforces.
++			return fmt.Errorf("failed to load plugin %s: %w", cfg.Name, err)
+ 		}
+ 
+ 		// Ensure plugin is not nil before using it (defensive check)
