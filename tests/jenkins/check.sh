@@ -10,7 +10,13 @@ CONTROLLER=credit-jenkins:check
 AGENT=credit-jenkins-agent:check
 NAME=credit-jenkins-check
 work=$(mktemp -d)
-trap 'docker rm -f "$NAME" >/dev/null 2>&1; rm -rf "$work"' EXIT
+cleanup() {
+  docker rm -f "$NAME" >/dev/null 2>&1 || true
+  # The suites' files belong to the agent image's user, so root in a container removes them.
+  docker run --rm -u 0 -v "$work:/work" --entrypoint rm "$AGENT" -rf /work/repo >/dev/null 2>&1 || true
+  rm -rf "$work"
+}
+trap cleanup EXIT
 
 docker build -q -f "$ROOT/infra/jenkins/Dockerfile.controller" -t "$CONTROLLER" "$ROOT/infra/jenkins"
 docker build -q -f "$ROOT/infra/jenkins/Dockerfile.agent" -t "$AGENT" "$ROOT/infra/jenkins"

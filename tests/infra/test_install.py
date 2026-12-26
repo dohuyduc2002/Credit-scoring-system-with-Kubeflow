@@ -120,6 +120,7 @@ def test_openmetadata_asks_for_no_secret_of_the_airflow_it_does_not_bundle():
     values = yaml.safe_load((INFRA / "helm/openmetadata/values.yaml").read_text())
     client = values["openmetadata"]["config"]["pipelineServiceClientConfig"]
     assert client["enabled"] is False and client["airflow"]["auth"]["enabled"] is False
+    assert values["podSecurityContext"]["runAsUser"] == 65532  # the user openmetadata/server runs as
 
 
 def test_only_gke_nodes_keep_the_cni_path_of_gke(tmp_path):
